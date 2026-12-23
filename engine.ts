@@ -24,6 +24,7 @@ import type { RemoteHost } from "./remote-proxy.ts";
 const viewport = { width: 1280, height: 800 };
 const idleTimeout = 30 * 60 * 1000;
 const titleIntervalMs = 500;
+const screencast = { format: "jpeg", quality: 88 } as const;
 let revision = 0;
 
 class Tab {
@@ -89,9 +90,18 @@ class Tab {
 		const current = this.page.viewportSize();
 		if (current?.width === width && current.height === height) return;
 		await this.releaseMouse();
-		await this.page.setViewportSize({ width, height });
 		const session = await this.session;
-		await session?.send("Emulation.setVisibleSize", { width, height });
+		// During a resize Chromium can report the new CSS dimensions while
+		// encoding into the old surface. A static page may never repaint.
+		try {
+			await session?.send("Page.stopScreencast");
+			await this.page.setViewportSize({ width, height });
+			await session?.send("Emulation.setVisibleSize", { width, height });
+			await session?.send("Page.startScreencast", screencast);
+		} catch (error) {
+			if (session) this.stop();
+			throw error;
+		}
 	}
 
 	// Multiple viewers can wait for the same revision. A quiet page still needs
@@ -159,7 +169,7 @@ class Tab {
 			this.revision = ++revision;
 			this.wake();
 		});
-		await session.send("Page.startScreencast", { format: "jpeg", quality: 88 });
+		await session.send("Page.startScreencast", screencast);
 	}
 
 	stop() {

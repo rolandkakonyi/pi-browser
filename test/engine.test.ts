@@ -152,6 +152,18 @@ test("screencast pixels match the viewport on high-density displays", async (t) 
 	});
 	const screenshot = (await run({ action: "screenshot" })).screenshot!;
 	assert.deepEqual(await dimensions(screenshot), viewport);
+
+	const mobile = { width: 412, height: 674 };
+	const { revision } = await state();
+	await run({ action: "resize", ...mobile });
+	const resized = await until(
+		() => state(revision),
+		(s) => !!s.frame,
+	);
+	assert.deepEqual(await dimensions(Buffer.from(resized.frame!).toString("base64")), {
+		width: mobile.width * scale,
+		height: mobile.height * scale,
+	});
 });
 
 test("Chromium renders revisioned JPEG frames, accepts input and captures matching DOM, style and region data", async (t) => {
