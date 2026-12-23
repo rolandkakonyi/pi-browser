@@ -71,6 +71,38 @@ test("pane measurements resize automatic tabs without taking over or replacing a
 	assert.equal((await human({ action: "state", pane })).state!.fitPane, false);
 });
 
+test("unchanged frames wait for new pixels, takeover or a bounded metadata refresh", async (t) => {
+	const { engine, state, human, run, evaluate, folder } = await fixture(t);
+	const scope = { project: "project", conversation: "main", agent: false, folder };
+	const initial = await until(state, (s) => !!s.frame);
+	const wait = (revision: number) => engine.waitForChange(scope, revision);
+	assert.equal(wait(initial.revision - 1), undefined);
+	assert.equal(engine.waitForChange({ ...scope, conversation: "other" }, initial.revision), undefined);
+	const viewers = [wait(initial.revision), wait(initial.revision)];
+	assert.ok(viewers.every(Boolean));
+	await evaluate("document.body.style.background = 'teal'");
+	await Promise.all(viewers);
+	const changed = await state(initial.revision);
+	assert.ok(changed.frame);
+	assert.ok(changed.revision > initial.revision);
+
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	let refreshed = false;
+	const quiet = wait(changed.revision)!.then(() => {
+		refreshed = true;
+	});
+	t.mock.timers.tick(199);
+	await Promise.resolve();
+	assert.equal(refreshed, false);
+	t.mock.timers.tick(1);
+	await quiet;
+	const paused = wait(changed.revision);
+	assert.ok(paused);
+	await human({ action: "takeover" });
+	await paused;
+	await assert.rejects(run({ action: "tabs" }), /human control/);
+});
+
 test("a delayed title does not block pane frames or supply an agent's tab list", async (t) => {
 	const { url, run, state, evaluate } = await fixture(t);
 	const launch = t.mock.method(chromium, "launchPersistentContext");
@@ -90,7 +122,7 @@ test("a delayed title does not block pane frames or supply an agent's tab list",
 });
 
 test("screencast pixels match the viewport on high-density displays", async (t) => {
-	const { state, evaluate } = await fixture(t);
+	const { state, evaluate, run } = await fixture(t);
 	const launch = chromium.launchPersistentContext.bind(chromium);
 	t.mock.method(chromium, "launchPersistentContext", (...[profile, options]: Parameters<typeof launch>) =>
 		launch(profile, {
@@ -99,13 +131,20 @@ test("screencast pixels match the viewport on high-density displays", async (t) 
 		}),
 	);
 	const { frame, viewport } = await until(state, (s) => !!s.frame);
-	const pixels = await evaluate(`(async () => {
+	const dimensions = (jpeg: string) =>
+		evaluate(`(async () => {
 		const image = new Image();
-		image.src = "data:image/jpeg;base64,${Buffer.from(frame!).toString("base64")}";
+		image.src = "data:image/jpeg;base64,${jpeg}";
 		await image.decode();
 		return { width: image.naturalWidth, height: image.naturalHeight };
 	})()`);
-	assert.deepEqual(pixels, viewport);
+	const scale = process.env.PI_BROWSER_DEVICE_SCALE === "2" ? 2 : 1;
+	assert.deepEqual(await dimensions(Buffer.from(frame!).toString("base64")), {
+		width: viewport.width * scale,
+		height: viewport.height * scale,
+	});
+	const screenshot = (await run({ action: "screenshot" })).screenshot!;
+	assert.deepEqual(await dimensions(screenshot), viewport);
 });
 
 test("Chromium renders revisioned JPEG frames, accepts input and captures matching DOM, style and region data", async (t) => {

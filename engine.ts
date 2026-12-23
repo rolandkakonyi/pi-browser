@@ -34,6 +34,7 @@ class Tab {
 	revision = 0;
 	fitPane = true;
 	scroll?: Point;
+	private waiting = new Set<() => void>();
 	private title = "";
 	private nextTitleAt = 0;
 
@@ -90,6 +91,25 @@ class Tab {
 		await session?.send("Emulation.setVisibleSize", { width, height });
 	}
 
+	// Multiple viewers can wait for the same revision. A quiet page still needs
+	// periodic permission, title, layout and other non-pixel updates.
+	waitForChange(since: number) {
+		if (this.revision !== since) return;
+		return new Promise<void>((resolve) => {
+			const wake = () => {
+				clearTimeout(timer);
+				this.waiting.delete(wake);
+				resolve();
+			};
+			const timer = setTimeout(wake, 200);
+			this.waiting.add(wake);
+		});
+	}
+
+	wake() {
+		for (const wake of this.waiting) wake();
+	}
+
 	// Only encode frames for panes that are actively watching. CDP can keep
 	// pushing a full stream even for a hidden, animated tab.
 	async watch() {
@@ -134,6 +154,7 @@ class Tab {
 			this.frame = Buffer.from(data, "base64");
 			this.scroll = { x: metadata.scrollOffsetX, y: metadata.scrollOffsetY };
 			this.revision = ++revision;
+			this.wake();
 		});
 		await session.send("Page.startScreencast", { format: "jpeg", quality: 88 });
 	}
@@ -145,6 +166,7 @@ class Tab {
 		this.frame = undefined;
 		this.scroll = undefined;
 		this.revision = 0;
+		this.wake();
 	}
 }
 
@@ -166,7 +188,9 @@ class ProjectControl {
 
 	pause() {
 		this.pauseVersion++;
+		if (this.controller.signal.aborted) return;
 		this.controller.abort(new Error("Browser under human control. Wait for the owner to resume."));
+		for (const profile of this.profiles) profile.wake();
 	}
 
 	async resume() {
@@ -215,6 +239,14 @@ class Project {
 		return !!this.desktop;
 	}
 
+	wake() {
+		for (const group of this.groups.values()) group.active?.wake();
+	}
+
+	waitForChange(conversation: string, since: number) {
+		return this.groups.get(conversation)?.active?.waitForChange(since);
+	}
+
 	async clearPrivate() {
 		const tabs = [...this.groups.values()].flatMap((group) => group.tabs);
 		await Promise.all(tabs.map((tab) => tab.releaseMouse()));
@@ -247,6 +279,7 @@ class Project {
 		clearTimeout(this.timer);
 		this.expired = true;
 		this.blank = undefined;
+		this.wake();
 		this.groups.clear();
 		const context = this.context;
 		this.context = undefined;
@@ -279,6 +312,7 @@ class Project {
 		}
 		const tab = new Tab(page, () => this.control.controller.signal.aborted);
 		group.tabs.push(tab);
+		group.active?.wake();
 		void group.active?.releaseMouse()?.catch(() => {});
 		group.active = tab;
 		page.on("popup", (popup) => this.track(group, popup));
@@ -290,13 +324,15 @@ class Project {
 	}
 
 	private async create(group: Group) {
+		const deviceScaleFactor = process.env.PI_BROWSER_DEVICE_SCALE === "2" ? 2 : 1;
 		this.context ??= this.chromium
 			.launchPersistentContext(this.profile, {
 				channel: "chromium",
 				chromiumSandbox: true,
-				// CDP encodes at the host display scale even when Playwright emulates a page DPR of one.
+				// CDP encodes at the host display scale; keep it in sync with page DPR.
+				deviceScaleFactor,
 				args: [
-					"--force-device-scale-factor=1",
+					`--force-device-scale-factor=${deviceScaleFactor}`,
 					...(this.remote
 						? [
 								"--disable-quic",
@@ -385,6 +421,7 @@ class Project {
 		if (command.action === "collaborate") {
 			if (!this.groups.has(conversation)) throw new Error("Open a browser tab first.");
 			group.collaborative = command.enabled;
+			group.active?.wake();
 			return {};
 		}
 		if (
@@ -448,6 +485,7 @@ class Project {
 			if (command.action === "close") await tab.page.close();
 			else if (group.active !== tab) {
 				await group.active?.releaseMouse();
+				group.active?.wake();
 				group.active = tab;
 			}
 			return { result: await this.state(group) };
@@ -474,10 +512,25 @@ class Project {
 	}
 }
 
+function profileKey(scope: Scope) {
+	return scope.grant?.mode === "isolated" ? scope.grant.id : scope.project;
+}
+
+function groupName({ grant, conversation }: Scope) {
+	return grant?.mode === "authenticated" ? `${grant.id}:${conversation}` : conversation;
+}
+
 export class BrowserEngine {
 	private projects = new Map<string, Project>();
 	private remotes = new RemoteBrowsers();
 	private grants = new Map<string, Grant>();
+
+	// Never open a tab or extend a profile's lifetime just to wait.
+	waitForChange(scope: Scope, since: number) {
+		if (scope.agent || scope.locked || scope.revokeOnly) return;
+		if (scope.machine) return this.remotes.waitForChange(scope, since);
+		return this.projects.get(profileKey(scope))?.waitForChange(groupName(scope), since);
+	}
 
 	grantFor(session: string) {
 		return this.grants.get(session);
@@ -576,7 +629,7 @@ export class BrowserEngine {
 		)
 			throw new Error("Stop sharing project sign-ins before opening desktop Chromium.");
 		const isolated = grant?.mode === "isolated";
-		const key = isolated ? grant.id : scope.project;
+		const key = profileKey(scope);
 		let project = this.projects.get(key);
 		if (!project) {
 			// Playwright manages an empty-path profile in a disposable directory.
@@ -587,7 +640,7 @@ export class BrowserEngine {
 		try {
 			// A shared project profile reuses cookies, never a private conversation's tabs.
 			const reply = await project.run(
-				grant?.mode === "authenticated" ? { ...scope, conversation: `${grant.id}:${scope.conversation}` } : scope,
+				{ ...scope, conversation: groupName(scope) },
 				participant && command.action === "state" ? { ...command, pane: undefined } : command,
 			);
 			if (reply.context && noFiles) reply.context.noSave = true;

@@ -32,26 +32,13 @@ export function useBrowser(request: Run) {
 		pendingSize.current = undefined;
 		return request({ action: "state", since, pane: size });
 	});
-	const wake = useRef<() => void>(undefined);
 	useEffect(() => {
 		let closed = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let previous: BrowserState | undefined;
-		let activeUntil = 0;
-		// Interrupt an idle wait on input, but don't schedule an extra poll per wheel event.
-		function boost() {
-			const now = performance.now();
-			if (timer !== undefined && now >= activeUntil) {
-				clearTimeout(timer);
-				timer = setTimeout(tick, 0);
-			}
-			activeUntil = now + 300;
-		}
-		wake.current = boost;
 		// Only one frame in flight. A hidden tab should neither stream nor keep the browser alive.
 		async function tick() {
 			timer = undefined;
-			const start = performance.now();
 			let interval = 250;
 			if (!document.hidden && pane.current?.checkVisibility?.() !== false) {
 				try {
@@ -72,8 +59,9 @@ export function useBrowser(request: Run) {
 						interaction.current++;
 					human.current = next?.control === "human";
 					if (next?.active) {
-						if (next.frame || next.active !== previous?.active) boost();
-						interval = performance.now() < activeUntil ? 1000 / 30 : 200;
+						// The server waits when the revision hasn't changed. Request the
+						// next frame immediately, even when the last one was a timeout.
+						interval = 0;
 						if (
 							next.frame === undefined &&
 							next.active === previous?.active &&
@@ -95,13 +83,13 @@ export function useBrowser(request: Run) {
 					setConnectionError(String(reason));
 				}
 			}
-			timer = setTimeout(tick, Math.max(0, interval - (performance.now() - start)));
+			timer = setTimeout(tick, interval);
 		}
-		void tick();
+		// Defer the first request so an immediate effect cleanup can cancel it too.
+		timer = setTimeout(tick, 0);
 		return () => {
 			closed = true;
 			interaction.current++;
-			wake.current = undefined;
 			clearTimeout(timer);
 		};
 	}, []);
@@ -151,7 +139,6 @@ export function useBrowser(request: Run) {
 				if (pending.current === entry) pending.current = undefined;
 				const command = entry.command;
 				if (moving && !human.current && !state?.collaborative) return;
-				wake.current?.();
 				if (
 					command.action === "takeover" ||
 					(command.action !== "resume" &&

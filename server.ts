@@ -98,14 +98,30 @@ export default defineFacet((host) => {
 					const current = engine;
 					if (!current) throw invalid("args", "Browser is not ready");
 					const dispatch = async () => {
-						const scope = await browserScope(
-							things,
-							session,
-							conversation,
-							ctx,
-							current.grantFor(session),
-							["state", "share", "install", "returnToPane"].includes(command.action),
-						);
+						const resolve = () =>
+							browserScope(
+								things,
+								session,
+								conversation,
+								ctx,
+								current.grantFor(session),
+								["state", "share", "install", "returnToPane"].includes(command.action),
+							);
+						let scope = await resolve();
+						if (
+							command.action === "state" &&
+							command.since !== undefined &&
+							!command.pane &&
+							view === undefined
+						) {
+							const change = current.waitForChange(scope, command.since);
+							if (change) {
+								await change;
+								// The wait is only a signal, never permission to send cached pixels.
+								// Recheck live access, then dispatch with normal grant and SSH checks.
+								scope = await resolve();
+							}
+						}
 						if (!scope.machine) checkView(scope, command.action, view);
 						try {
 							if (command.action === "install") {
@@ -124,7 +140,10 @@ export default defineFacet((host) => {
 								command.action === "connect"
 									? () => reach(session, conversation, scope, principal)
 									: () => reach(session, conversation, scope, principal, ctx);
-							return answer(await current.run(scope, command, remote, scope.machine ? view : undefined));
+							const reply = await current.run(scope, command, remote, scope.machine ? view : undefined);
+							// View-bound feedback preflights check access, not a second frame stream.
+							if (view !== undefined && reply.state) reply.state.frame = undefined;
+							return answer(reply);
 						} catch (error) {
 							if (isChordError(error)) throw error;
 							const reason = error instanceof Error ? error.message : "Browser action failed";

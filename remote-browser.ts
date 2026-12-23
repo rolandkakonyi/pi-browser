@@ -4,7 +4,11 @@ import type { Command, Reply, Scope } from "./protocol.ts";
 import { allowed, type RemoteHost, remoteOrigin, remoteProxy } from "./remote-proxy.ts";
 
 type Proxy = Awaited<ReturnType<typeof remoteProxy>>;
-type Profile = { run(scope: Scope, command: Command): Promise<Reply>; close(): Promise<void> };
+type Profile = {
+	run(scope: Scope, command: Command): Promise<Reply>;
+	waitForChange(conversation: string, since: number): Promise<void> | undefined;
+	close(): Promise<void>;
+};
 export type RemoteProfile = { proxy: Proxy["proxy"]; origin: string; dispose(): void };
 type Grant = { scope: Scope; id: string; origin: string; host?: RemoteHost; profile?: Profile; ready: boolean };
 
@@ -30,6 +34,12 @@ export async function restrictRemote(context: BrowserContext, remote: RemoteProf
 // A grant belongs to one location, one live machine connection and one temporary profile. It isn't a tool permission.
 export class RemoteBrowsers {
 	private grants = new Map<string, Grant>();
+
+	waitForChange(scope: Scope, since: number) {
+		const entry = this.grants.get(scope.conversation);
+		if (entry?.ready && sameLocation(entry.scope, scope))
+			return entry.profile?.waitForChange(scope.conversation, since);
+	}
 
 	private async drop(entry: Grant) {
 		if (this.grants.get(entry.scope.conversation) !== entry) return;

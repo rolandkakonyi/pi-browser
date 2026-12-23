@@ -18,7 +18,7 @@
 ### Changed
 
 - Stream binary frames and refresh tab titles without blocking rendering.
-- Combine queued wheel events and poll more often during interaction than at rest. Higher-quality JPEG frames use more bandwidth, especially on animated pages.
+- Combine queued wheel events and wait for new frames instead of pacing the pane with a timer. Experimental 2× capture is opt-in at server launch. Animated pages and higher resolutions can use more bandwidth.
 
 ### Fixed
 

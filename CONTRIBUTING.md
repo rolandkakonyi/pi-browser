@@ -33,6 +33,18 @@ The receiver reads a pixel marker on animation ticks. FPS counts distinct sample
 
 This isolates capture, pacing and decoding. It does not exercise React, Pi's transport, real packet loss or video codecs. Simulated links delay each response by propagation and payload size; they do not model congestion control.
 
+### Sample the Pi pane
+
+Run a single local trial against the checked-out plugin:
+
+```sh
+node --import @earendil-works/pi-roam/v1/testing/register --test test/stream/pane.ts
+```
+
+This launches a disposable Pi Roam server and sandboxed Chromium for the host and the streamed fixture. The `PANE` JSON records distinct image markers sampled at animation ticks, ticks with an image still loading, and nine key-to-pixel timings including Playwright dispatch. It checks click coordinates, device-pixel stripe contrast and the final application result. It does not measure physical display refreshes. Set `PI_BROWSER_DEVICE_SCALE=2` for an independent HiDPI check.
+
+For a comparison, use the same test files, dependencies and machine for both plugin revisions. Run one fresh process per trial, warm up each revision once and alternate baseline and candidate at least five more times. Compare only matching output hashes and execution contexts.
+
 ## Publish a release
 
 Keep `package.json`, `package-lock.json`, `plugin.json` and the changelog on the same version. Run the checks above and inspect `npm pack --dry-run --ignore-scripts`. Publish a GitHub Release tagged `v<version>` from a commit on `main`. Mark a prerelease version such as `v1.2.0-rc.1` as a GitHub prerelease. Stable releases publish to npm’s `latest` tag; prereleases use `next`. Drafts and tag pushes alone do not publish.
@@ -41,7 +53,7 @@ The npm package’s [trusted publisher](https://docs.npmjs.com/trusted-publisher
 
 ## Where to make changes
 
-- `pane.tsx`, `screen.tsx` and `use-browser.ts`: controls, pointer coordinates and frame polling.
+- `pane.tsx`, `screen.tsx` and `use-browser.ts`: controls, pointer coordinates and frame requests.
 - `access.ts` and `server.ts`: caller authorization and the server-side entry point.
 - `engine.ts` and `browser-page.ts`: profile lifetime, tab isolation, takeover and Playwright actions.
 - `protocol.ts`, `contract.ts` and `worker.ts`: command schemas and agent tools.

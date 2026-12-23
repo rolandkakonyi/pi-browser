@@ -2,8 +2,54 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { pageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
-import type { Command } from "../protocol.ts";
+import type { Command, Reply } from "../protocol.ts";
 import { useBrowser } from "../use-browser.ts";
+
+it("keeps one frame request outstanding while takeover and input run independently", async (t) => {
+	const page = await pageStandIns({}, context);
+	t.after(async () => {
+		await page.close(context);
+		assert.deepEqual(page.errors, []);
+	});
+	const held = Promise.withResolvers<Reply>();
+	const waiting = Promise.withResolvers<void>();
+	const calls: Command[] = [];
+	function Harness() {
+		const { act, state } = useBrowser(async (command) => {
+			calls.push(command);
+			if (command.action !== "state") return {};
+			if (command.since !== undefined) {
+				waiting.resolve();
+				return held.promise;
+			}
+			return {
+				state: {
+					tabs: [],
+					active: "a",
+					control: "idle",
+					fitPane: true,
+					viewport: { width: 800, height: 600 },
+					revision: 1,
+					frame: new Uint8Array([1]),
+				},
+			};
+		});
+		return (
+			<button type="button" onClick={() => act({ action: "type", text: "x" })}>
+				{state?.active ?? "Closed"}
+			</button>
+		);
+	}
+	page.render(<Harness />);
+	await waiting.promise;
+	await page.user.click(await page.screen.findByText("a"));
+	assert.deepEqual(
+		calls.map((c) => c.action),
+		["state", "state", "takeover", "type"],
+	);
+	held.resolve({});
+	await page.screen.findByText("Closed");
+});
 
 it("does not deliver delayed clipboard text after Resume", async (t) => {
 	const page = await pageStandIns({}, context);

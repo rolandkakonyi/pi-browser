@@ -42,7 +42,9 @@ export function diagnostics(page: Page, paused: () => boolean) {
 }
 
 function capture(page: Page, signal?: AbortSignal) {
-	return page.screenshot({ type: "jpeg", quality: 85, signal }).then((image) => image.toString("base64"));
+	return page
+		.screenshot({ type: "jpeg", quality: 85, scale: "css", signal })
+		.then((image) => image.toString("base64"));
 }
 
 // Runs in the page. Return selected metadata rather than copying inputs or an entire DOM subtree.

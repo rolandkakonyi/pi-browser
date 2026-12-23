@@ -52,6 +52,12 @@ People in the same conversation see the same page. The footer briefly identifies
 - Double-click a word or drag to select text. Use Cmd or Ctrl with A/C/X/V for plain-text editing. Copy and paste use the clipboard on the device displaying Pi Roam, not the server. Clipboard actions may require a secure connection and permission. If the menu can't paste, use the keyboard shortcut.
 - Use **Find in page** or Cmd/Ctrl+F. Enter searches forward, Shift+Enter searches backward and Escape closes the bar. Cmd/Ctrl+L, R, T and W select the address, reload, open a tab and close a tab. The browser hosting Pi Roam may reserve shortcuts; use the pane controls instead.
 
+### Experimental stream
+
+The pane requests the latest JPEG one at a time. If nothing changed, the server waits for a new frame or up to 200 ms before refreshing access, layout and page information. Input doesn't wait for a frame. Animated pages can use more bandwidth than the timer-based stream.
+
+For a disposable Pi server, set `PI_BROWSER_DEVICE_SCALE=2` at launch to try 2× capture. This changes the device pixel ratio seen by sites in **all** new background browser profiles on that instance, including shared and SSH browsers. It does not change the CSS viewport, input coordinates or agent screenshot dimensions. More pixels can cost bandwidth and reduce frame rate. Leave it unset for 1×. There is no live profile switch.
+
 ### Test a responsive layout
 
 Drag the divider to change the page's actual viewport. Click the dimensions for mobile, tablet, desktop, custom sizes or rotation. A fixed viewport scales to fit the pane. Choose **Fit pane** to return to automatic sizing. Resizing pauses while you annotate.
