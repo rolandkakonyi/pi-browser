@@ -3,6 +3,10 @@
 	"private": true,
 	"repository": "github:rolandkakonyi/pi-roam-browser",
 	"version": "0.1.0",
+	"description": "A Chromium browser beside Pi Roam conversations, with shared control, annotations and developer tools.",
+	"keywords": [
+		"pi-roam-plugin"
+	],
 	"type": "module",
 	"exports": {
 		"./contract": "./contract.ts"
