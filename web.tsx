@@ -104,7 +104,9 @@ function Connected({ session, conversation }: { session: SessionId; conversation
 	async function run(command: Command): Promise<Reply> {
 		const result = await overlap((ctx) => remote.run({ conversation, command }, ctx));
 		if (result.kind === "failed") throw new Error(result.error);
-		return JSON.parse(result.value);
+		const reply: Reply = JSON.parse(result.value.reply);
+		if (reply.state) reply.state.frame = result.value.frame as Uint8Array<ArrayBuffer> | undefined;
+		return reply;
 	}
 	async function send(annotations: Annotation[], message: string) {
 		const channel = sender?.can.send;

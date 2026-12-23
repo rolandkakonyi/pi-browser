@@ -76,7 +76,7 @@ function browserTool(session: SessionId, name: Tool): CodeModeTool {
 				const browser = await ctx.get(Browser, { session });
 				const response = await browser.run({ conversation, command }, ctx);
 				await (await ctx.get(Shows, {})).showPart({ part: browserPlugin.id("pane"), value: conversation }, ctx);
-				return JSON.parse(response);
+				return JSON.parse(response.reply);
 			}, context);
 			if (reply.installation) throw new Error(reply.installation);
 			if (reply.screenshot !== undefined) {

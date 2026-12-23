@@ -16,7 +16,7 @@ import type { Command, Point, Region, Viewport } from "./protocol.ts";
 import type { Action, Run } from "./use-browser.ts";
 
 type ScreenProps = {
-	frame: string;
+	frame: Uint8Array<ArrayBuffer>;
 	viewport: Viewport;
 	pendingSize?: React.RefObject<Viewport | undefined>;
 	mode: "annotate" | "inspect" | undefined;
@@ -77,6 +77,12 @@ export function Screen({
 	children,
 }: ScreenProps) {
 	const input = useRef<HTMLDivElement>(null);
+	const image = useRef<HTMLImageElement>(null);
+	useLayoutEffect(() => {
+		const src = URL.createObjectURL(new Blob([frame], { type: "image/jpeg" }));
+		image.current!.src = src;
+		return () => URL.revokeObjectURL(src);
+	}, [frame]);
 	const popup = usePopup();
 	const [menu, setMenu] = useState<MenuTarget>();
 	const dismiss = useEffectEvent(() => {
@@ -262,7 +268,7 @@ export function Screen({
 						}
 					}}
 				>
-					<img alt="Browser page" draggable={false} src={`data:image/jpeg;base64,${frame}`} />
+					<img ref={image} alt="Browser page" draggable={false} />
 				</div>
 				{selection && <div className={styles.region} style={bounds(selection, viewport)} />}
 				{children}

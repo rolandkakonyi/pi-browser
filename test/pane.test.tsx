@@ -23,7 +23,7 @@ const initial: BrowserState = {
 	fitPane: true,
 	viewport,
 	control: "agent",
-	frame: "AA==",
+	frame: new Uint8Array([0xff, 0xd8]),
 	revision: 7,
 };
 
@@ -94,7 +94,7 @@ it("does not take over on hover; forwards scaled clicks, text, keys and scroll b
 	select(50, 90);
 	await page.screen.findByText("You have control · Pi paused");
 	assert.equal(commands[0].action, "takeover");
-	assert.equal(page.screen.getByAltText("Browser page").getAttribute("src"), "data:image/jpeg;base64,AA==");
+	assert.match(page.screen.getByAltText("Browser page").getAttribute("src")!, /^blob:/);
 	fireEvent.pointerMove(surface, { clientX: 75, clientY: 87 });
 	fireEvent.pointerMove(surface, { clientX: 78, clientY: 89 });
 	fireEvent.keyDown(surface, { key: "x" });
@@ -231,6 +231,22 @@ it("navigates local sites, rotates a mobile viewport and inspects without clicki
 	select(210, 120);
 	await page.screen.findByText("<h1>Title</h1>");
 	assert.deepEqual(commands.at(-1), { action: "inspect", x: 422, y: 195 });
+});
+
+it("revokes each frame URL when it is replaced or the screen closes", async (t) => {
+	const revoke = t.mock.method(URL, "revokeObjectURL");
+	const { state } = await render();
+	const image = page.screen.getByAltText("Browser page") as HTMLImageElement;
+	const first = image.src;
+	state.frame = new Uint8Array([0xff, 0xd8, 0xff]);
+	state.revision++;
+	await waitFor(() => assert.notEqual(image.src, first));
+	assert.ok(revoke.mock.calls.some((call) => call.arguments[0] === first));
+	const second = image.src;
+	state.frame = undefined;
+	state.revision++;
+	await page.screen.findByText("Waiting for page…");
+	assert.ok(revoke.mock.calls.some((call) => call.arguments[0] === second));
 });
 
 it("keeps frames and diagnostics tied to their tab when switching", async () => {

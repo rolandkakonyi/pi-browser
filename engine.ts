@@ -26,7 +26,7 @@ class Tab {
 	readonly logs: ReturnType<typeof diagnostics>;
 	session?: Promise<CDPSession>;
 	timer?: NodeJS.Timeout;
-	frame?: string;
+	frame?: Uint8Array<ArrayBuffer>;
 	revision = 0;
 	fitPane = true;
 	scroll?: Point;
@@ -101,7 +101,7 @@ class Tab {
 				void session.send("Emulation.setVisibleSize", size).catch(() => {});
 				return;
 			}
-			this.frame = data;
+			this.frame = Buffer.from(data, "base64");
 			this.scroll = { x: metadata.scrollOffsetX, y: metadata.scrollOffsetY };
 			this.revision = ++revision;
 		});

@@ -12,7 +12,7 @@ export type PageContext = {
 	image?: boolean;
 };
 
-/** A captured selection. Screenshots and frames use JPEG base64 without a data URL prefix. */
+/** A captured selection. Screenshots use JPEG base64 without a data URL prefix. */
 export type Annotation = {
 	scroll?: Point;
 	url: string;
@@ -106,7 +106,8 @@ export type BrowserState = {
 	viewport: Viewport;
 	control: "agent" | "human" | "idle";
 	revision: number;
-	frame?: string;
+	/** JPEG bytes, sent separately from the JSON reply. */
+	frame?: Uint8Array<ArrayBuffer>;
 };
 export type Reply = {
 	state?: BrowserState;

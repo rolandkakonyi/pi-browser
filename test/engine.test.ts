@@ -93,7 +93,7 @@ test("Chromium renders revisioned JPEG frames, accepts input and captures matchi
 	const { url, run, human, state, evaluate } = await fixture(t);
 	await run({ action: "navigate", url });
 	const initial = await until(state, (s) => !!s.frame);
-	assert.match(initial.frame!, /^\/9j\//);
+	assert.deepEqual([...initial.frame!.subarray(0, 3)], [0xff, 0xd8, 0xff]);
 	await until(state, (s) => s.tabs[0].title === "Browser test");
 	const after = await state(initial.revision);
 	assert.equal(Boolean(after.frame), after.revision !== initial.revision);
