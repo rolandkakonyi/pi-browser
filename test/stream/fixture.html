@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; font: 13px/25px Arial, sans-serif; color: #272831; }
+  canvas { display: block; position: relative; z-index: 1; }
+  main { margin: 0 20px; }
+  div { border-bottom: 1px solid #eee; }
+  span { color: #3155a3; }
+</style>
+<canvas width="800" height="32"></canvas>
+<main></main>
+<script>
+  const rows = document.querySelector("main");
+  for (let i = 0; i < 80; i++) {
+    const row = document.createElement("div");
+    row.innerHTML = `Task ${i+200} &nbsp; <span>Browser interactions and performance</span> &nbsp; <code>scroll(${i}, 0)</code> &nbsp; Status: ready to review.`;
+    rows.append(row);
+  }
+  const g = document.querySelector("canvas").getContext("2d");
+  let frame = 0;
+  let animation;
+  let keys = "";
+  window.onkeydown = event => { keys += event.key; };
+  // Encode the animation sequence and key count in pixels, not response metadata.
+  function render() {
+    g.fillStyle = "#111";
+    g.fillRect(0, 0, 800, 32);
+    g.fillStyle = "#fff";
+    const marker = frame % 256 + keys.length * 256;
+    for (let i = 0; i < 12; i++) if (marker & (1 << i)) g.fillRect(i * 16, 0, 16, 32);
+    rows.style.transform = `translateY(-${frame % 520}px)`;
+  }
+  function tick() {
+    frame++;
+    render();
+    animation = requestAnimationFrame(tick);
+  }
+  window.startMotion = tick;
+  window.stopMotion = () => {
+    cancelAnimationFrame(animation);
+    const frames = frame;
+    frame = 0;
+    render();
+    return { frames, keys, width: innerWidth, height: innerHeight, rows: rows.innerText };
+  };
+  render();
+</script>

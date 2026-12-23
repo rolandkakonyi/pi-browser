@@ -19,6 +19,20 @@ On Linux, use `npm exec -- playwright install --with-deps chromium --no-shell` i
 
 The tests use disposable profiles, loopback sites and a scripted model. They do not need a personal browser session or model credentials. The end-to-end suite launches Pi Roam, a browser for its UI and a second browser for the streamed page.
 
+### Compare stream pacing and resolution
+
+Run `node test/stream/probe.ts` separately on an otherwise idle machine. It writes the results, a lossless reference and receiver images to a new temporary directory. `--quick` runs only the warmups. The full probe interleaves five measured trials per mode after a warmup, with fresh sandboxed Chromium processes for every trial.
+
+The source animates text at 800×600 CSS pixels. A second browser at 2× density requests the latest JPEG (quality 88) over loopback, with no overlapping requests. Compare modes within the same link:
+
+- `poll` models the pane's 30 Hz active / 5 Hz idle timer with an image element. `event` uses the same element but requests immediately after decoding. If the revision hasn't changed, the server holds that request for the next frame or 200 ms.
+- `canvas` uses event delivery with `createImageBitmap` and a canvas. `retina` also captures at 2× density, preserving the CSS viewport but changing the source device pixel ratio.
+- Local trials compare all four. The other trials compare polling with event delivery at 16 ms and 50 ms added round-trip time and at 50 ms with a 5 Mbit/s payload limit.
+
+The receiver reads a pixel marker on animation ticks. FPS counts distinct sampled frames, not physical display refreshes. Latency runs from sending each of five synthetic keys to seeing its updated marker. The probe checks the final application result across runs and reports text-crop PSNR against the 2× reference, JPEG payload rate and approximate combined Chromium CPU cores (excluding Node).
+
+This isolates capture, pacing and decoding. It does not exercise React, Pi's transport, real packet loss or video codecs. Simulated links delay each response by propagation and payload size; they do not model congestion control.
+
 ## Publish a release
 
 Keep `package.json`, `package-lock.json`, `plugin.json` and the changelog on the same version. Run the checks above and inspect `npm pack --dry-run --ignore-scripts`. Publish a GitHub Release tagged `v<version>` from a commit on `main`. Mark a prerelease version such as `v1.2.0-rc.1` as a GitHub prerelease. Stable releases publish to npm’s `latest` tag; prereleases use `next`. Drafts and tag pushes alone do not publish.
