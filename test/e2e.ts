@@ -152,9 +152,12 @@ async function waitForFit(page: Page) {
 }
 
 it("lets a participant navigate a shared browser until its owner makes it private", async (t) => {
-	const site = createServer((_request, response) => {
+	const site = createServer((request, response) => {
 		response.setHeader("Content-Type", "text/html");
-		response.end("<!doctype html><title>Shared fixture</title><body style='background:teal'>Shared page</body>");
+		if (request.url === "/seed")
+			return response.end("<script>localStorage.account='synthetic';document.title='Private fixture'</script>");
+		response.end(`<!doctype html><title>Shared fixture</title><body style='background:teal'>Shared page
+		<script>if(localStorage.account==="synthetic")document.title="Signed in fixture"</script></body>`);
 	});
 	site.listen(0, "127.0.0.1");
 	await once(site, "listening");
@@ -166,12 +169,19 @@ it("lets a participant navigate a shared browser until its owner makes it privat
 	t.after(() => server.close(context));
 	await using browser = await chromium.launch({ channel: "chromium" });
 	const { token, path, workspace } = await session(server, url, ["~side", "rolandkakonyi.browser.pane"]);
-	const guest = await person(server, { name: "Guest", in: [workspace], role: "participant" }, context);
 	const host = await openSession(server, browser, token, path);
+	const addressBar = host.getByRole("textbox", { name: "Address" });
+	await addressBar.fill(new URL("/seed", url).href);
+	await addressBar.press("Enter");
+	await host.getByRole("button", { name: "Private fixture", exact: true }).waitFor();
+	const guest = await person(server, { name: "Guest", in: [workspace], role: "participant" }, context);
+	await addressBar.waitFor({ state: "detached" });
 	const participant = await openSession(server, browser, await tokenFor(server, guest), path);
 	async function share(name: string) {
 		await host.getByRole("button", { name: "Browser sharing" }).click();
 		await host.getByRole("radio", { name }).check();
+		if (name === "Shared, authenticated")
+			await host.getByRole("checkbox", { name: /Share project sign-ins/ }).check();
 		await host.getByRole("button", { name: "Apply sharing" }).click();
 	}
 
@@ -198,6 +208,13 @@ it("lets a participant navigate a shared browser until its owner makes it privat
 	await host.getByRole("button", { name: "Resume" }).click();
 	await participant.getByRole("button", { name: "Take over" }).waitFor();
 
+	await share("Shared, authenticated");
+	await participant.getByText("Shared, authenticated", { exact: true }).waitFor();
+	assert.equal(await participant.getByRole("button", { name: "Private fixture", exact: true }).count(), 0);
+	await location.fill(url);
+	await location.press("Enter");
+	for (const page of [host, participant])
+		await page.getByRole("button", { name: "Signed in fixture", exact: true }).waitFor();
 	await share("Private");
 	await location.waitFor({ state: "detached" });
 	assert.equal(await participant.getByAltText("Browser page").count(), 0);
