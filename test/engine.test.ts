@@ -89,6 +89,25 @@ test("a delayed title does not block pane frames or supply an agent's tab list",
 	await until(state, (s) => s.tabs[0].title === "Updated");
 });
 
+test("screencast pixels match the viewport on high-density displays", async (t) => {
+	const { state, evaluate } = await fixture(t);
+	const launch = chromium.launchPersistentContext.bind(chromium);
+	t.mock.method(chromium, "launchPersistentContext", (...[profile, options]: Parameters<typeof launch>) =>
+		launch(profile, {
+			...options,
+			args: [...(options?.args ?? []), "--screen-info={1920x1080 devicePixelRatio=2}"],
+		}),
+	);
+	const { frame, viewport } = await until(state, (s) => !!s.frame);
+	const pixels = await evaluate(`(async () => {
+		const image = new Image();
+		image.src = "data:image/jpeg;base64,${Buffer.from(frame!).toString("base64")}";
+		await image.decode();
+		return { width: image.naturalWidth, height: image.naturalHeight };
+	})()`);
+	assert.deepEqual(pixels, viewport);
+});
+
 test("Chromium renders revisioned JPEG frames, accepts input and captures matching DOM, style and region data", async (t) => {
 	const { url, run, human, state, evaluate } = await fixture(t);
 	await run({ action: "navigate", url });

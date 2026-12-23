@@ -226,6 +226,8 @@ class Project {
 			.launchPersistentContext(this.profile, {
 				channel: "chromium",
 				chromiumSandbox: true,
+				// CDP encodes at the host display scale even when Playwright emulates a page DPR of one.
+				args: ["--force-device-scale-factor=1"],
 				viewport,
 				headless: true,
 			})

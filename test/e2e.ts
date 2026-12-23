@@ -124,9 +124,17 @@ async function ask(page: Page, message: string, reply: string) {
 }
 
 async function waitForFit(page: Page) {
-	await page.waitForFunction(() => {
+	function measure(report: boolean) {
 		const image = document.querySelector<HTMLImageElement>('img[alt="Browser page"]');
 		const stage = image?.parentElement?.parentElement?.parentElement;
+		if (report) {
+			return {
+				viewport: document.querySelector('[aria-label="Responsive mode"]')?.textContent ?? null,
+				frame: image ? [image.naturalWidth, image.naturalHeight] : null,
+				stage: stage ? [stage.clientWidth, stage.clientHeight] : null,
+				waitingForPage: document.body.innerText.includes("Waiting for page…"),
+			};
+		}
 		return (
 			stage &&
 			image &&
@@ -134,7 +142,13 @@ async function waitForFit(page: Page) {
 			image.naturalWidth === stage.clientWidth &&
 			image.naturalHeight === stage.clientHeight
 		);
-	});
+	}
+	try {
+		await page.waitForFunction(measure, false);
+	} catch (cause) {
+		const sizes = await page.evaluate(measure, true);
+		throw new Error(`Browser frame did not fit: ${JSON.stringify(sizes)}`, { cause });
+	}
 }
 
 it("lets a participant navigate a shared browser until its owner makes it private", async (t) => {
