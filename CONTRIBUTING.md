@@ -19,6 +19,19 @@ On Linux, use `npm exec -- playwright install --with-deps chromium --no-shell` i
 
 The tests use disposable profiles, loopback sites and a scripted model. They do not need a personal browser session or model credentials. The end-to-end suite launches Pi Roam, a browser for its UI and a second browser for the streamed page.
 
+### Probe macOS window capture
+
+On macOS 14.2 or newer with Swift and Screen Recording permission for the launching app, run these separately from the repository root:
+
+```sh
+node test/window-stream/probe.ts --preview
+node test/window-stream/probe.ts --main-only
+```
+
+Leave the 900 × 640 test window in front and stationary for about ten seconds. A disposable Chromium profile opens a loopback page and a bundled test extension opens its toolbar popup three times. The orange popup should appear in the read-only preview; the floating magenta cover should not. The `--main-only` control verifies that the native popups open but their pixels disappear when child-window capture is disabled. Pass `--save=/path/to/new.jpg` to the preview command to keep one verified popup frame.
+
+This is a manual capture test, not a plugin mode. Playwright drives only the receiving page. The captured browser runs without a debugging connection, and the probe does not forward input or request macOS permissions.
+
 ## Publish a release
 
 Keep `package.json`, `package-lock.json`, `plugin.json` and the changelog on the same version. Run the checks above and inspect `npm pack --dry-run --ignore-scripts`. Publish a GitHub Release tagged `v<version>` from a commit on `main`. Mark a prerelease version such as `v1.2.0-rc.1` as a GitHub prerelease. Stable releases publish to npm’s `latest` tag; prereleases use `next`. Drafts and tag pushes alone do not publish.
