@@ -1,3 +1,4 @@
+/// <reference lib="esnext.disposable" />
 import assert from "node:assert/strict";
 import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -46,7 +47,8 @@ test("snapshot a flat local action and reject unsupported permissions, remote pa
 test("extension actions are off by default", async (t) => {
 	const { root } = await actionFixture(t);
 	const engine = new BrowserEngine(join(root, "profiles"), chromium);
-	t.after(() => engine.close());
+	await using cleanup = new AsyncDisposableStack();
+	cleanup.defer(() => engine.close());
 	await assert.rejects(
 		engine.run(
 			{ agent: false, project: "project", conversation: "a", session: "a", folder: root },
@@ -67,7 +69,10 @@ test("bind a transient popup to one private conversation, page and pause", async
 		action,
 		(project) => streaming === project,
 	);
-	t.after(() => engine.close());
+	// actionFixture registered directory removal first. Release Chromium’s
+	// profile lock before the test runner starts those FIFO after hooks.
+	await using cleanup = new AsyncDisposableStack();
+	cleanup.defer(() => engine.close());
 	const a: Scope = { agent: false, project: "project", conversation: "a", session: "a", folder: root };
 	const b = { ...a, conversation: "b", session: "b" };
 	let popupId: string | undefined;
