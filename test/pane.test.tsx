@@ -326,6 +326,22 @@ it("stops coasting when another client releases control", async () => {
 	assert.equal(commands.length, count);
 });
 
+it("does not take over to release a held finger after another client resumes", async () => {
+	const { commands, state, surface } = await render();
+	const { down, move, up } = await fingers(surface);
+	down(1, 50, 90);
+	await page.screen.findByText("You have control · Pi paused");
+	state.control = "idle";
+	await page.screen.findByText("Ready");
+	move(1, 110, 90);
+	up(1, 110, 90);
+	await new Promise(requestAnimationFrame);
+	assert.deepEqual(commands, [
+		{ action: "takeover" },
+		{ action: "mouse", event: "down", x: 80, y: 140, button: "left" },
+	]);
+});
+
 it("releases a held finger before Resume without taking over again on lift", async () => {
 	const { commands, surface } = await render();
 	const { down, up } = await fingers(surface);

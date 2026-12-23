@@ -25,6 +25,7 @@ class Tab {
 	readonly id = randomUUID();
 	readonly page: Page;
 	readonly logs: ReturnType<typeof diagnostics>;
+	private releasePress?: () => Promise<void>;
 	session?: Promise<CDPSession>;
 	timer?: NodeJS.Timeout;
 	frame?: Uint8Array<ArrayBuffer>;
@@ -37,6 +38,31 @@ class Tab {
 	constructor(page: Page, paused: () => boolean) {
 		this.page = page;
 		this.logs = diagnostics(page, paused);
+		page.on("framenavigated", (frame) => {
+			if (frame === page.mainFrame()) void this.releaseMouse()?.catch(() => {});
+		});
+	}
+
+	act(command: Command, folder: string, signal?: AbortSignal) {
+		const reply = pageAction(this.page, command, folder, signal);
+		if (!signal && command.action === "mouse") {
+			if (command.event === "down") {
+				const { button, clickCount } = command;
+				// A pane reset can race the initial mouse move. Release at Playwright's last position,
+				// on this page, without sending a new command that would take over again after Resume.
+				this.releasePress = async () => {
+					await reply;
+					await this.page.mouse.up({ button, clickCount });
+				};
+			} else if (command.event === "up") this.releasePress = undefined;
+		}
+		return reply;
+	}
+
+	releaseMouse() {
+		const release = this.releasePress;
+		this.releasePress = undefined;
+		return release?.();
 	}
 
 	// A busy renderer can stall page.title(). Keep at most one background read per tab.
@@ -56,6 +82,7 @@ class Tab {
 			throw new Error("Viewport dimensions must be integers between 100 and 4096");
 		const current = this.page.viewportSize();
 		if (current?.width === width && current.height === height) return;
+		await this.releaseMouse();
 		await this.page.setViewportSize({ width, height });
 		const session = await this.session;
 		await session?.send("Emulation.setVisibleSize", { width, height });
@@ -171,6 +198,7 @@ class Project {
 
 	async clearPrivate() {
 		const tabs = [...this.groups.values()].flatMap((group) => group.tabs);
+		await Promise.all(tabs.map((tab) => tab.releaseMouse()));
 		await Promise.all(tabs.map((tab) => tab.page.evaluate(() => performance.clearResourceTimings()).catch(() => {})));
 		for (const tab of tabs) {
 			tab.stop();
@@ -212,6 +240,7 @@ class Project {
 	private track(group: Group, page: Page) {
 		const tab = new Tab(page, () => this.control.controller.signal.aborted);
 		group.tabs.push(tab);
+		void group.active?.releaseMouse()?.catch(() => {});
 		group.active = tab;
 		page.on("popup", (popup) => this.track(group, popup));
 		page.on("close", () => {
@@ -361,7 +390,10 @@ class Project {
 			const tab = group.tabs.find((tab) => tab.id === command.tab);
 			if (!tab) throw new Error("Tab not found in this conversation");
 			if (command.action === "close") await tab.page.close();
-			else group.active = tab;
+			else if (group.active !== tab) {
+				await group.active?.releaseMouse();
+				group.active = tab;
+			}
 			return { result: await this.state(group) };
 		}
 		const tab = group.active;
@@ -382,7 +414,7 @@ class Project {
 			tab.fitPane = false;
 			return { result: tab.page.viewportSize() };
 		}
-		return pageAction(tab.page, command, folder, signal);
+		return tab.act(command, folder, signal);
 	}
 }
 

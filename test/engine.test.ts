@@ -140,6 +140,44 @@ test("Chromium renders revisioned JPEG frames, accepts input and captures matchi
 	assert.deepEqual((await human({ action: "annotate", ...region })).annotation!.region, region);
 });
 
+test("discarding a pane gesture releases Chromium's mouse on the original tab without taking control back", async (t) => {
+	const { human, run, state, url } = await fixture(t);
+	await run({ action: "navigate", url });
+	const first = (await state()).active;
+	const down = () => human({ action: "mouse", event: "down", x: 250, y: 120 });
+	async function buttons(send: typeof human) {
+		await send({ action: "evaluate", script: "window.onmousemove = e => window.buttons = e.buttons; void 0" });
+		await send({ action: "mouse", event: "move", x: 265, y: 120 });
+		return (await send({ action: "evaluate", script: "window.buttons" })).result;
+	}
+
+	await down();
+	assert.equal(await buttons(human), 1);
+	await human({ action: "state", pane: { width: 520, height: 380 } });
+	assert.equal(await buttons(human), 0);
+	await down();
+	await human({ action: "navigate", url: `${url}next` });
+	assert.equal(await buttons(human), 0);
+	await down();
+	await human({ action: "new", url });
+	const second = (await state()).active;
+	await down();
+	await human({ action: "switch", tab: first });
+	assert.equal(await buttons(human), 0);
+	await human({ action: "switch", tab: second });
+	assert.equal(await buttons(human), 0);
+	await down();
+	await human({ action: "resume" });
+	assert.equal(await buttons(run), 0);
+	assert.equal((await state()).control, "idle");
+
+	// Pane layout changes must leave the agent's own drag alone.
+	await run({ action: "mouse", event: "down", x: 250, y: 120 });
+	await human({ action: "state", pane: { width: 650, height: 420 } });
+	assert.equal(await buttons(run), 1);
+	await run({ action: "mouse", event: "up", x: 265, y: 120 });
+});
+
 test("a failed screencast start does not leave the tab permanently disconnected", async (t) => {
 	const { run, state, url } = await fixture(t);
 	const launch = t.mock.method(chromium, "launchPersistentContext");
