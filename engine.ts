@@ -3,11 +3,14 @@ import { join } from "node:path";
 import type { BrowserContext, CDPSession, chromium, Page } from "playwright";
 import { diagnostics, pageAction } from "./browser-page.ts";
 import { Desktop } from "./desktop.ts";
+import { Popup, windowPage } from "./popup.ts";
+import { type PrivateAction, prepareActions } from "./private-action.ts";
 import {
 	type BrowserState,
 	type Command,
 	type Grant,
 	type Point,
+	type PopupCommand,
 	parameters,
 	type Reply,
 	type Scope,
@@ -199,7 +202,9 @@ class ProjectControl {
 		if (Array.from(this.profiles).some((profile) => profile.signingIn))
 			throw new Error("Quit desktop Chromium and return to the pane before continuing.");
 		await Promise.all(Array.from(this.profiles, (profile) => profile.clearPrivate()));
-		if (version === this.pauseVersion) this.controller = new AbortController();
+		if (version !== this.pauseVersion) return;
+		this.controller = new AbortController();
+		for (const profile of this.profiles) profile.wake();
 	}
 }
 
@@ -219,6 +224,9 @@ class Project {
 	private readonly idleMs: number;
 
 	private readonly remote?: RemoteProfile;
+	private readonly action?: PrivateAction;
+	private retiring = 0;
+	popup?: Popup;
 
 	constructor(
 		browser: typeof chromium,
@@ -226,7 +234,9 @@ class Project {
 		idleMs: number,
 		control: ProjectControl,
 		remote?: RemoteProfile,
+		action?: PrivateAction,
 	) {
+		this.action = action;
 		this.remote = remote;
 		this.control = control;
 		control.profiles.add(this);
@@ -245,14 +255,24 @@ class Project {
 
 	videoTab(conversation: string, id: string) {
 		const tab = this.groups.get(conversation)?.active;
-		if (tab?.id === id && !this.desktop && !this.expired) return tab;
+		if (tab?.id === id && !this.popup && !this.desktop && !this.expired) return tab;
 	}
 
-	waitForChange(conversation: string, since: number) {
+	waitForChange(conversation: string, since: number, popupId?: string, popupSince?: number) {
+		if (popupId) {
+			const popup = this.popupFor(conversation);
+			const revision = popup?.id === popupId ? popup.revision : undefined;
+			if (revision !== popupSince) return;
+		}
 		return this.groups.get(conversation)?.active?.waitForChange(since);
 	}
 
+	get toolbar() {
+		return this.desktop || this.closing || this.retiring ? undefined : this.action?.info;
+	}
+
 	async clearPrivate() {
+		if (this.popup) await this.popup.close();
 		const tabs = [...this.groups.values()].flatMap((group) => group.tabs);
 		await Promise.all(tabs.map((tab) => tab.releaseMouse()));
 		await Promise.all(tabs.map((tab) => tab.page.evaluate(() => performance.clearResourceTimings()).catch(() => {})));
@@ -265,7 +285,7 @@ class Project {
 	private touch() {
 		clearTimeout(this.timer);
 		this.timer = setTimeout(() => {
-			void this.close();
+			void this.close().catch(() => {});
 		}, this.idleMs).unref();
 	}
 
@@ -283,13 +303,20 @@ class Project {
 		if (this.closing) return this.closing;
 		clearTimeout(this.timer);
 		this.expired = true;
+		const popup = this.popup;
 		this.blank = undefined;
 		this.wake();
 		this.groups.clear();
 		const context = this.context;
 		this.context = undefined;
 		if (context) {
-			this.closing = context.then((value) => value.close());
+			this.closing = context.then(async (value) => {
+				try {
+					if (popup) await popup.close();
+				} finally {
+					await value.close();
+				}
+			});
 			try {
 				await this.closing;
 			} finally {
@@ -306,7 +333,13 @@ class Project {
 			group.retired = true;
 			for (const tab of group.tabs) pages.push(tab.page.close());
 		}
-		await Promise.all(pages);
+		// Revocation drops the grant immediately, before Chromium closes the tabs.
+		this.retiring++;
+		try {
+			await Promise.all(pages);
+		} finally {
+			this.retiring--;
+		}
 	}
 
 	private track(group: Group, page: Page) {
@@ -315,6 +348,7 @@ class Project {
 			void page.close().catch(() => {});
 			return;
 		}
+		if (this.popup && this.popup.page === group.active?.page) this.popup.dismiss();
 		const tab = new Tab(page, () => this.control.controller.signal.aborted);
 		group.tabs.push(tab);
 		group.active?.wake();
@@ -334,6 +368,7 @@ class Project {
 			.launchPersistentContext(this.profile, {
 				channel: "chromium",
 				chromiumSandbox: true,
+				...(this.action && { ignoreDefaultArgs: ["--disable-extensions"] }),
 				// CDP encodes at the host display scale; keep it in sync with page DPR.
 				deviceScaleFactor,
 				args: [
@@ -356,6 +391,7 @@ class Project {
 			})
 			.then(async (context) => {
 				if (this.remote) await restrictRemote(context, this.remote);
+				if (this.action) await prepareActions(context, this.profile);
 
 				context.setDefaultTimeout(10_000);
 				context.setDefaultNavigationTimeout(30_000);
@@ -369,7 +405,64 @@ class Project {
 		const context = await this.context;
 		const blank = this.blank;
 		this.blank = undefined;
-		this.track(group, blank ?? (await context.newPage()));
+		this.track(group, blank ?? (await (this.action ? windowPage(context) : context.newPage())));
+	}
+
+	async popupAction(conversation: string, command: PopupCommand): Promise<Reply> {
+		const tab = this.groups.get(conversation)?.active;
+		if (!this.action || !this.toolbar || !tab) throw new Error("Private browser tab required.");
+		if (command.action === "openPopup") {
+			if (command.confirmAction !== this.action.info.id) throw new Error("Confirm the configured action first.");
+			if (this.popup) throw new Error("Close the existing extension popup first.");
+			// An untracked window could belong to a retiring authenticated session.
+			const pages = new Set([...this.groups.values()].flatMap((group) => group.tabs.map((item) => item.page)));
+			if (
+				tab.page
+					.context()
+					.pages()
+					.some((page) => !pages.has(page))
+			)
+				throw new Error("Cannot verify private tabs. Close other browser windows first.");
+			if (tab.id !== command.tab || tab.page.url() !== command.url || siteOrigin(command.url) === "about:blank")
+				throw new Error("The page changed. Open the extension again.");
+			// Always pause before attaching, including collaborative mode.
+			this.control.pause();
+			this.touch();
+			const popup = new Popup(
+				tab.page,
+				this.profile,
+				this.action,
+				() => tab.wake(),
+				(failed) => {
+					this.popup = undefined;
+					tab.wake();
+					// Don't keep a loaded extension or a rejected close promise in the project.
+					if (failed && !this.closing) void this.closeContext().catch(() => {});
+				},
+			);
+			this.popup = popup;
+			try {
+				await popup.ready;
+				return { popupId: popup.id };
+			} catch {
+				await popup.close().catch(() => {});
+				throw new Error("Cannot open or verify the configured action. Pi remains paused.");
+			}
+		} else if (this.popup?.page === tab.page && this.control.controller.signal.aborted) {
+			const popup = this.popup;
+			try {
+				await popup.input(command);
+			} catch {
+				popup.dismiss();
+				throw new Error("Action closed. Check the page before resuming Pi.");
+			}
+		}
+		return {};
+	}
+
+	popupFor(conversation: string, tab?: string) {
+		const active = this.groups.get(conversation)?.active;
+		if (active && (tab === undefined || active.id === tab) && this.popup?.page === active.page) return this.popup;
 	}
 
 	private async state(group: Group, since?: number, watch = false): Promise<BrowserState> {
@@ -437,6 +530,10 @@ class Project {
 		)
 			this.control.pause();
 		if (action === "takeover") return {};
+		if (!poll && this.popup && this.popup.page === group.active?.page && action !== "desktop") {
+			if (["mouse", "scroll", "type", "key", "edit", "context"].includes(action)) return {};
+			await this.popup.close();
+		}
 		if (command.action === "desktop") {
 			const origin = siteOrigin(group.active?.page.url());
 			if (origin !== command.origin) throw new Error("The site changed. Confirm the new site before signing in.");
@@ -531,10 +628,10 @@ export class BrowserEngine {
 	private grants = new Map<string, Grant>();
 
 	// Never open a tab or extend a profile's lifetime just to wait.
-	waitForChange(scope: Scope, since: number) {
+	waitForChange(scope: Scope, since: number, popupId?: string, popupSince?: number) {
 		if (scope.agent || scope.locked || scope.revokeOnly) return;
 		if (scope.machine) return this.remotes.waitForChange(scope, since);
-		return this.projects.get(profileKey(scope))?.waitForChange(groupName(scope), since);
+		return this.projects.get(profileKey(scope))?.waitForChange(groupName(scope), since, popupId, popupSince);
 	}
 
 	// Reading a video frame must never create a profile, switch tabs or extend its lifetime.
@@ -562,6 +659,8 @@ export class BrowserEngine {
 		if (command.mode === (grant?.mode ?? "private")) return {};
 		if (command.mode === "authenticated" && !command.confirmSignIns)
 			throw new Error("Confirm sharing this project's sign-ins first.");
+		if (command.mode !== "private" && this.projects.get(project)?.popup)
+			throw new Error("Close the private extension popup before sharing.");
 		if (command.mode !== "private" && this.projects.get(project)?.signingIn)
 			throw new Error("Return to the pane before sharing.");
 		if (command.mode === "private") this.grants.delete(session);
@@ -590,7 +689,17 @@ export class BrowserEngine {
 	private root: string;
 	private chromium: typeof chromium;
 	private idleMs: number;
-	constructor(root: string, browser: typeof chromium, idleMs = idleTimeout) {
+	private readonly action?: PrivateAction;
+	private readonly streaming?: (project: string) => boolean;
+	constructor(
+		root: string,
+		browser: typeof chromium,
+		idleMs = idleTimeout,
+		action?: PrivateAction,
+		streaming?: (project: string) => boolean,
+	) {
+		this.streaming = streaming;
+		this.action = action;
 		this.root = root;
 		this.chromium = browser;
 		this.idleMs = idleMs;
@@ -598,6 +707,19 @@ export class BrowserEngine {
 	async run(scope: Scope, command: Command, reach?: () => Promise<RemoteHost>, remoteView?: string): Promise<Reply> {
 		if (scope.agent && !Object.hasOwn(parameters, command.action))
 			throw new Error("This action is reserved for the browser owner");
+		const popup = command.action === "openPopup" || "popup" in command;
+		const privateOwner =
+			this.action &&
+			scope.session &&
+			!scope.noFiles &&
+			!scope.machine &&
+			!scope.locked &&
+			!scope.agent &&
+			!scope.participant &&
+			!scope.grant &&
+			!scope.revokeOnly;
+		if (popup && !privateOwner) throw new Error("Extensions require a private local owner session.");
+		if (scope.machine || scope.locked) this.projects.get(scope.project)?.popupFor(scope.conversation)?.dismiss();
 		const remote = await this.remotes.run(
 			scope,
 			command,
@@ -654,17 +776,44 @@ export class BrowserEngine {
 		if (!project) {
 			// Playwright manages an empty-path profile in a disposable directory.
 			const profile = isolated ? "" : join(this.root, createHash("sha256").update(scope.project).digest("hex"));
-			project = new Project(this.chromium, profile, this.idleMs, this.controlFor(scope));
+			project = new Project(
+				this.chromium,
+				profile,
+				this.idleMs,
+				this.controlFor(scope),
+				undefined,
+				isolated ? undefined : this.action,
+			);
 			this.projects.set(key, project);
 		}
+		const toolbar = () =>
+			privateOwner &&
+			project.toolbar &&
+			!this.streaming?.(scope.project) &&
+			![...this.grants.values()].some((entry) => entry.project === scope.project);
 		try {
+			if (popup) {
+				if (!toolbar()) throw new Error("Extensions require a private project profile.");
+				return await project.popupAction(scope.conversation, command);
+			}
 			// A shared project profile reuses cookies, never a private conversation's tabs.
 			const reply = await project.run(
 				{ ...scope, conversation: groupName(scope) },
 				participant && command.action === "state" ? { ...command, pane: undefined } : command,
 			);
 			if (reply.context && noFiles) reply.context.noSave = true;
-			if (command.action === "state") reply.sharing = sharing;
+			if (command.action === "state") {
+				reply.sharing = sharing;
+				if (reply.state && !reply.state.desktop && toolbar()) {
+					reply.state.toolbar = project.toolbar;
+					// A second pane of the same conversation must not receive popup
+					// pixels, steal focus or keep the extension alive.
+					if (reply.state.control === "human" && command.popupId && command.popupId === project.popup?.id)
+						reply.state.popup = project
+							.popupFor(scope.conversation, reply.state.active)
+							?.watch(command.popupSince);
+				}
+			}
 			return reply;
 		} finally {
 			checkGrant();

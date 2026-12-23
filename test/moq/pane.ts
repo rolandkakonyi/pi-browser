@@ -6,7 +6,8 @@ import { it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { TEST_MODEL_PROVIDER, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { chromium } from "playwright";
-import { localServer, pluginRoot } from "../plugin-root.ts";
+import { localServer } from "../plugin-root.ts";
+import { actionFixture } from "../popup/action.ts";
 import { openSession, session } from "../session.ts";
 
 it("streams a real private pane via MoQ and switches back to JPEG", { timeout: 60000 }, async (t) => {
@@ -30,7 +31,9 @@ it("streams a real private pane via MoQ and switches back to JPEG", { timeout: 6
 	const where = site.address();
 	assert.ok(where && typeof where !== "string");
 	const url = `http://127.0.0.1:${where.port}/`;
-	const server = await testServer({ ...localServer, plugins: [await pluginRoot(t), TEST_MODEL_PROVIDER] }, context);
+	const { root, fixture } = await actionFixture(t);
+	process.env.PI_BROWSER_ACTION = fixture;
+	const server = await testServer({ ...localServer, plugins: [root, TEST_MODEL_PROVIDER] }, context);
 	t.after(() => server.close(context));
 	assert.deepEqual(server.errors, []);
 	await using browser = await chromium.launch({ channel: "chromium", chromiumSandbox: true });
@@ -41,6 +44,8 @@ it("streams a real private pane via MoQ and switches back to JPEG", { timeout: 6
 	await bar.press("Enter");
 	await page.getByRole("button", { name: "Loopback", exact: true }).waitFor();
 	const start = page.getByRole("button", { name: "Video", exact: true });
+	const action = page.getByRole("button", { name: "Action", exact: true });
+	await action.waitFor();
 	await start.click();
 	const canvas = page.getByTitle("Browser video");
 	const waitColor = async (channel: number) => {
@@ -55,6 +60,7 @@ it("streams a real private pane via MoQ and switches back to JPEG", { timeout: 6
 		}, channel);
 	};
 	await waitColor(1);
+	assert.equal(await action.count(), 0);
 	const rect = await canvas.boundingBox();
 	assert.ok(rect);
 	await page.mouse.click(rect.x + 50, rect.y + 50);
@@ -65,6 +71,13 @@ it("streams a real private pane via MoQ and switches back to JPEG", { timeout: 6
 	await page.getByRole("button", { name: "Video on", exact: true }).click();
 	await canvas.waitFor({ state: "detached" });
 	await page.getByRole("img", { name: "Browser page" }).waitFor();
+	await action.click();
+	await page.getByRole("button", { name: "Pause Pi and open action" }).click();
+	const popup = page.getByAltText("Popup probe", { exact: true });
+	await popup.waitFor();
+	assert.equal(await start.count(), 0);
+	await page.keyboard.press("Escape");
+	await popup.waitFor({ state: "detached" });
 	await start.click();
 	await waitColor(2);
 	await canvas.waitFor({ state: "visible" });

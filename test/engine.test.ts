@@ -103,6 +103,11 @@ test("unchanged frames wait for new pixels, takeover or a bounded metadata refre
 	await human({ action: "takeover" });
 	await paused;
 	await assert.rejects(run({ action: "tabs" }), /human control/);
+	const resumed = wait(changed.revision);
+	assert.ok(resumed);
+	await human({ action: "resume" });
+	await resumed;
+	assert.equal((await state()).control, "idle");
 });
 
 test("a delayed title does not block pane frames or supply an agent's tab list", async (t) => {
@@ -270,6 +275,7 @@ test("manual sign-in releases the project profile, stays private through exit, t
 	assert(Array.isArray(args));
 	assert.equal(args.at(-1), origin);
 	assert(args.includes(`--user-data-dir=${launch.mock.calls[0].arguments[0]}`));
+	assert(args.includes("--disable-extensions"));
 	assert.doesNotMatch(args.join(" "), /private=ignored|#secret|--remote-debugging|--enable-automation|--no-sandbox/);
 	child.emit("spawn");
 	const paused = await state();

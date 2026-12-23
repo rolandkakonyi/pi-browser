@@ -44,6 +44,8 @@ class Stream {
 // The relay never decides which Pi frames an established viewer may receive.
 export class VideoServer {
 	private stream?: Stream;
+	private project?: string;
+	streaming = (project: string) => this.project === project;
 	private source?: NonNullable<ReturnType<BrowserEngine["videoTab"]>>;
 	private config: RelayConfig;
 
@@ -92,9 +94,11 @@ export class VideoServer {
 		if (!source?.frame || this.stream) throw new Error("Video unavailable or already in use.");
 		const stream = new Stream(() => {
 			this.stream = undefined;
+			this.project = undefined;
 			this.source = undefined;
 		});
 		this.stream = stream;
+		this.project = scope.project;
 		this.source = source;
 		const { signal } = stream.lifetime;
 		const verify = async () => {

@@ -30,7 +30,7 @@ export const BROWSER_SWITCHES = [
 export const BrowserToolsKind = browserPlugin.thing("tools", toolSwitches(BROWSER_SWITCHES, "Browser tools"));
 
 export const Browser = browserPlugin.remote("browser", {
-	version: 3,
+	version: 4,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),

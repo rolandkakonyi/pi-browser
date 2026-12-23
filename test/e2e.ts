@@ -8,6 +8,7 @@ import { BACKGROUND_CONTEXT as context, SIGN_IN_STORAGE } from "@earendil-works/
 import { person, TEST_MODEL_PROVIDER, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { chromium, type Page } from "playwright";
 import { localServer, pluginRoot } from "./plugin-root.ts";
+import { actionFixture } from "./popup/action.ts";
 import { openSession, session, tokenFor } from "./session.ts";
 
 async function ask(page: Page, message: string, reply: string) {
@@ -16,14 +17,16 @@ async function ask(page: Page, message: string, reply: string) {
 	await page.getByText(reply, { exact: true }).waitFor();
 }
 
+const scale = process.env.PI_BROWSER_DEVICE_SCALE === "2" ? 2 : 1;
+
 async function waitForFit(page: Page) {
-	function measure(report: boolean) {
-		const image = document.querySelector<HTMLImageElement>('img[alt="Browser page"]');
+	function measure({ report, scale }: { report: boolean; scale: number }) {
+		const image = document.querySelector<HTMLCanvasElement>('canvas[aria-label="Browser page"]');
 		const stage = image?.parentElement?.parentElement?.parentElement;
 		if (report) {
 			return {
 				viewport: document.querySelector('[aria-label="Responsive mode"]')?.textContent ?? null,
-				frame: image ? [image.naturalWidth, image.naturalHeight] : null,
+				frame: image ? [image.width, image.height] : null,
 				stage: stage ? [stage.clientWidth, stage.clientHeight] : null,
 				waitingForPage: document.body.innerText.includes("Waiting for page…"),
 			};
@@ -32,14 +35,14 @@ async function waitForFit(page: Page) {
 			stage &&
 			image &&
 			stage.clientWidth > 0 &&
-			image.naturalWidth === stage.clientWidth &&
-			image.naturalHeight === stage.clientHeight
+			image.width === stage.clientWidth * scale &&
+			image.height === stage.clientHeight * scale
 		);
 	}
 	try {
-		await page.waitForFunction(measure, false);
+		await page.waitForFunction(measure, { report: false, scale });
 	} catch (cause) {
-		const sizes = await page.evaluate(measure, true);
+		const sizes = await page.evaluate(measure, { report: true, scale });
 		throw new Error(`Browser frame did not fit: ${JSON.stringify(sizes)}`, { cause });
 	}
 }
@@ -70,6 +73,10 @@ it("lets a participant navigate a shared browser until its owner makes it privat
 	const guest = await person(server, { name: "Guest", in: [workspace], role: "participant" }, context);
 	await addressBar.waitFor({ state: "detached" });
 	const participant = await openSession(server, browser, await tokenFor(server, guest), path);
+	// Exercise the image fallback and the canvas against the same shared frames.
+	await host.evaluate(() => {
+		Object.defineProperty(window, "createImageBitmap", { value: undefined });
+	});
 	async function share(name: string) {
 		await host.getByRole("button", { name: "Browser sharing" }).click();
 		await host.getByRole("radio", { name }).check();
@@ -87,14 +94,17 @@ it("lets a participant navigate a shared browser until its owner makes it privat
 		await page.getByRole("button", { name: "Shared fixture", exact: true }).waitFor();
 		await page.getByText("Pi paused", { exact: true }).waitFor();
 		// Check the streamed pixels, not just the tab title or a previous blank frame.
-		await page.waitForFunction(() => {
-			const image = document.querySelector<HTMLImageElement>('img[alt="Browser page"]');
-			if (!image?.complete || !image.naturalWidth) return false;
+		await page.waitForFunction((fallback) => {
+			const image = fallback
+				? document.querySelector<HTMLImageElement>('img[alt="Browser page"]')
+				: document.querySelector<HTMLCanvasElement>('canvas[aria-label="Browser page"]');
+			if (!image || (image instanceof HTMLImageElement ? !image.complete || !image.naturalWidth : !image.width))
+				return false;
 			const canvas = document.createElement("canvas").getContext("2d")!;
 			canvas.drawImage(image, 0, 0, 1, 1);
 			const [r, g, b] = canvas.getImageData(0, 0, 1, 1).data;
 			return r < 20 && g > 100 && b > 100;
-		});
+		}, page === host);
 	}
 	assert.equal(await participant.getByRole("button", { name: "Browser sharing" }).count(), 0);
 	assert.equal(await participant.getByRole("button", { name: "Resume" }).count(), 0);
@@ -110,7 +120,7 @@ it("lets a participant navigate a shared browser until its owner makes it privat
 		await page.getByRole("button", { name: "Signed in fixture", exact: true }).waitFor();
 	await share("Private");
 	await location.waitFor({ state: "detached" });
-	assert.equal(await participant.getByAltText("Browser page").count(), 0);
+	assert.equal(await participant.locator('canvas[aria-label="Browser page"], img[alt="Browser page"]').count(), 0);
 	assert.deepEqual(server.errors, []);
 	assert.deepEqual(server.pageErrors, []);
 });
@@ -200,8 +210,10 @@ it("opens an agent-controlled browser beside chat, suspends control and stages p
 		await screen.press("Control+c");
 		await page.waitForFunction(() => document.body.dataset.copied === "Review this");
 		await waitForFit(page);
+		const previous = await screen.locator("canvas").elementHandle();
 		await screen.click({ button: "middle" });
 		await page.locator(`input[aria-label="Address"][value="${url}/review"]`).waitFor();
+		assert.ok(await previous!.evaluate((canvas: HTMLCanvasElement) => !canvas.isConnected && !canvas.width));
 		await page.getByRole("button", { name: "Close Fixture" }).nth(1).click();
 		await page.locator(`input[aria-label="Address"][value="${url}/"]`).waitFor();
 		await screen.click();
@@ -230,7 +242,8 @@ it("opens an agent-controlled browser beside chat, suspends control and stages p
 		await page.getByText("390 × 844", { exact: true }).waitFor();
 		await responsive.click();
 		await page.waitForFunction(
-			() => document.querySelector<HTMLImageElement>('img[alt="Browser page"]')?.naturalWidth === 390,
+			(dpr) => document.querySelector<HTMLCanvasElement>('canvas[aria-label="Browser page"]')?.width === 390 * dpr,
+			scale,
 		);
 		await page.getByRole("button", { name: "Annotate" }).click();
 		await screen.click();
@@ -353,6 +366,111 @@ document.addEventListener("selectionchange", report);
 		await touch("touchEnd");
 		await until("panned", async () => (await screen.boundingBox())!.x > zoomed.x);
 		assert.deepEqual(reports.at(-1), { y: scrolled, selected: "", clicks: 1 });
+		assert.deepEqual(server.errors, []);
+		assert.deepEqual(server.pageErrors, []);
+	} finally {
+		await server.close(context);
+	}
+});
+
+it("streams a private extension popup to only its owner conversation", async (t) => {
+	const site = createServer((_request, response) => {
+		response.setHeader("Content-Type", "text/html");
+		response.end(`<!doctype html><title>Initial</title>
+			<style>body{background:#e8f3f5;color:#15454d;padding:32px;font:18px system-ui}h1{font-size:28px}</style>
+			<h1>Local fixture</h1><p>Two conversations, same URL.</p>`);
+	});
+	site.listen(0, "127.0.0.1");
+	await once(site, "listening");
+	t.after(() => site[Symbol.asyncDispose]());
+	const address = site.address();
+	assert(address && typeof address !== "string");
+	const url = `http://127.0.0.1:${address.port}/`;
+	const { root, fixture } = await actionFixture(t);
+	const previous = process.env.PI_BROWSER_ACTION;
+	process.env.PI_BROWSER_ACTION = fixture;
+	t.after(() => {
+		if (previous === undefined) delete process.env.PI_BROWSER_ACTION;
+		else process.env.PI_BROWSER_ACTION = previous;
+	});
+	const server = await testServer({ ...localServer, plugins: [root, TEST_MODEL_PROVIDER], idleMs: 60_000 }, context);
+	try {
+		await using browser = await chromium.launch({ channel: "chromium", chromiumSandbox: true });
+		const first = await session(server, url, ["~side", "rolandkakonyi.browser.pane"], true);
+		const a = await openSession(server, browser, first.token, first.path, scale);
+		const b = await openSession(server, browser, first.token, first.second!.path, scale);
+		for (const page of [a, b]) {
+			const bar = page.getByRole("textbox", { name: "Address" });
+			await bar.fill(url);
+			await bar.press("Enter");
+			await page.getByRole("button", { name: "Initial", exact: true }).waitFor();
+		}
+		const resume = (page: Page) => page.getByRole("button", { name: "Resume", exact: true });
+		await resume(a).click();
+		await b.getByRole("button", { name: "Take over" }).waitFor();
+		await a.getByLabel("Pi control").selectOption("together");
+		const open = (page: Page) => page.getByRole("button", { name: "Action", exact: true });
+		const popup = (page: Page) => page.getByAltText("Popup probe", { exact: true });
+		const confirm = async (page: Page) => {
+			await open(page).click();
+			await page.getByRole("button", { name: "Pause Pi and open action" }).click();
+		};
+		await open(a).click();
+		await a.getByText(/see and manage other project tabs/).waitFor();
+		await a.getByRole("button", { name: "Cancel", exact: true }).click();
+		assert.equal(await popup(a).count(), 0);
+		await confirm(a);
+		await popup(a).waitFor();
+		await resume(b).waitFor();
+		assert.equal(await popup(b).count(), 0);
+		await a.keyboard.press("Escape");
+		await popup(a).waitFor({ state: "detached" });
+		await resume(a).waitFor();
+		await confirm(a);
+		await popup(a).waitFor();
+		await a.getByRole("textbox", { name: "Address" }).click();
+		await popup(a).waitFor({ state: "detached" });
+		for (const [page, other, note] of [
+			[a, b, "Alpha"],
+			[b, a, "Beta"],
+		] as const) {
+			await confirm(page);
+			const image = popup(page);
+			await image.waitFor();
+			assert.equal(await popup(other).count(), 0);
+			const before = await image.getAttribute("src");
+			await image.click({ position: { x: 80, y: 65 } });
+			await page.keyboard.type(note);
+			await page.waitForFunction(
+				({ initial, scale }) => {
+					const img = document.querySelector<HTMLImageElement>('img[alt="Popup probe"]');
+					return img?.complete && img.width === 336 && img.naturalWidth === 336 * scale && img.src !== initial;
+				},
+				{ initial: before, scale },
+			);
+			await image.click({ position: { x: 100, y: 160 } });
+			await image.waitFor({ state: "detached" });
+			await page.getByRole("button", { name: `${note} One`, exact: true }).waitFor();
+			await other.getByRole("button", { name: page === a ? "Initial" : "Alpha One", exact: true }).waitFor();
+			assert.equal(await page.getByRole("alert").count(), 0);
+		}
+		await resume(b).click();
+		await a.getByRole("button", { name: "Pause Pi" }).waitFor();
+		await confirm(a);
+		await popup(a).waitFor();
+		const guest = await person(server, { name: "Guest", in: [first.workspace], role: "participant" }, context);
+		await open(a).waitFor({ state: "detached" });
+		assert.equal(await popup(a).count(), 0);
+		await a.getByRole("button", { name: "Browser sharing" }).click();
+		await a.getByRole("radio", { name: "Shared, isolated" }).check();
+		await a.getByRole("button", { name: "Apply sharing" }).click();
+		await a.getByRole("textbox", { name: "Address" }).waitFor();
+		const participant = await openSession(server, browser, await tokenFor(server, guest), first.path, scale);
+		await participant.getByRole("textbox", { name: "Address" }).waitFor();
+		for (const page of [a, b, participant]) {
+			assert.equal(await open(page).count(), 0);
+			assert.equal(await popup(page).count(), 0);
+		}
 		assert.deepEqual(server.errors, []);
 		assert.deepEqual(server.pageErrors, []);
 	} finally {

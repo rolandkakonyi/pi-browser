@@ -10,6 +10,7 @@ import {
 	useState,
 } from "react";
 import type { clipboard } from "./clipboard.ts";
+import { FrameSurface } from "./frame-surface.tsx";
 import { type MenuTarget, PageMenu } from "./page-menu.tsx";
 import styles from "./pane.module.css";
 import type { Command, Point, Region, Viewport } from "./protocol.ts";
@@ -24,6 +25,7 @@ type ScreenProps = {
 	pendingSize?: React.RefObject<Viewport | undefined>;
 	mode: "annotate" | "inspect" | undefined;
 	human: boolean;
+	inert?: boolean;
 	shared?: boolean;
 	url?: string;
 	action: Action;
@@ -66,6 +68,7 @@ export function Screen({
 	pendingSize,
 	mode,
 	human,
+	inert,
 	shared,
 	url,
 	action,
@@ -75,13 +78,6 @@ export function Screen({
 	children,
 }: ScreenProps) {
 	const input = useRef<HTMLDivElement>(null);
-	const image = useRef<HTMLImageElement>(null);
-	useLayoutEffect(() => {
-		if (!frame) return;
-		const src = URL.createObjectURL(new Blob([frame], { type: "image/jpeg" }));
-		image.current!.src = src;
-		return () => URL.revokeObjectURL(src);
-	}, [frame]);
 	const popup = usePopup();
 	const [menu, setMenu] = useState<MenuTarget>();
 	const dismiss = useEffectEvent(() => {
@@ -237,7 +233,7 @@ export function Screen({
 		}
 	}, [human, mode, url, viewport, reset]);
 	return (
-		<div ref={stage} className={styles.stage} {...handlers}>
+		<div ref={stage} className={styles.stage} inert={inert} {...handlers}>
 			{menu && <PageMenu target={menu} popup={popup} input={input} action={action} clip={clip} find={find} />}
 			{preview && (
 				<span className={styles.preview} dir="ltr">
@@ -305,7 +301,7 @@ export function Screen({
 						}
 					}}
 				>
-					{frame && <img ref={image} alt="Browser page" draggable={false} />}
+					{frame && <FrameSurface frame={frame} />}
 					{video && <VideoCanvas viewer={video} />}
 					{!frame && !video && <div className={styles.empty}>Waiting for page…</div>}
 				</div>

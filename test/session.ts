@@ -15,7 +15,7 @@ import {
 import type { Browser } from "playwright";
 
 // Only the model is scripted. Its calls go through code mode, the session worker and the plugin's server facet.
-export async function session(server: TestServer, url: string, piece: string[] = []) {
+export async function session(server: TestServer, url: string, piece: string[] = [], pair = false) {
 	const user = await owner(server, context);
 	const by = { kind: "person", person: user.person } as const;
 	const pi = await server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
@@ -50,27 +50,30 @@ export async function session(server: TestServer, url: string, piece: string[] =
 			{ workspace: pi, name: "Test project", input: { folder: server.home, private: true }, by },
 			ctx,
 		);
-		const { workspace } = await makeWorkspace(
-			things,
-			SessionWorkspace,
-			{
-				workspace: project,
-				name: "Test session",
-				input: { shared: false, model: { provider, model: ids.model("faux-1"), thinking: "off" } },
-				by,
-			},
-			ctx,
-		);
-		return {
-			token,
-			workspace,
-			path: targetPath(
-				[pi, project, workspace],
-				{ kind: "workspace", workspace },
-				{ kind: "app", app: CodingApp },
-				piece,
-			),
+		const create = async () => {
+			const { workspace } = await makeWorkspace(
+				things,
+				SessionWorkspace,
+				{
+					workspace: project,
+					name: "Test session",
+					input: { shared: false, model: { provider, model: ids.model("faux-1"), thinking: "off" } },
+					by,
+				},
+				ctx,
+			);
+			return {
+				token,
+				workspace,
+				path: targetPath(
+					[pi, project, workspace],
+					{ kind: "workspace", workspace },
+					{ kind: "app", app: CodingApp },
+					piece,
+				),
+			};
 		};
+		return { ...(await create()), second: pair ? await create() : undefined };
 	}, context);
 }
 

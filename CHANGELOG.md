@@ -5,6 +5,7 @@
 ### Added
 
 - Stream private browser pixels as optional adaptive H.264 video over an owner-configured MoQ connection.
+- Opt into one trusted local MV3 action for the owner, with a private interactive popup and mandatory project-wide pause.
 - Browse one owner-approved SSH loopback service in a temporary local Chromium profile.
 - Explicitly share project sign-ins with a session without exposing existing private tabs.
 - Ordered participant input, recent activity and owner-controlled viewport sizing in shared sessions.
@@ -19,7 +20,8 @@
 ### Changed
 
 - Stream binary frames and refresh tab titles without blocking rendering.
-- Combine queued wheel events and wait for new frames instead of pacing the pane with a timer. Experimental 2× capture is opt-in at server launch. Animated pages and higher resolutions can use more bandwidth.
+- Keep the previous frame visible during JPEG decoding on a full-resolution canvas, with an image fallback.
+- Combine queued wheel events and wait for new frames instead of pacing the pane with a timer. 2× capture is opt-in at server launch. Animated pages and higher resolutions can use more bandwidth.
 
 ### Fixed
 
