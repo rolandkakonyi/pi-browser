@@ -27,10 +27,11 @@ export function useBrowser(request: Run) {
 	// Piggyback the latest measurement on the next poll. Layout isn't a user action:
 	// it must neither take over from the agent nor extend the idle timeout.
 	const pendingSize = useRef<Viewport | undefined>(undefined);
+	const popupId = useRef<string | undefined>(undefined);
 	const poll = useEffectEvent((since?: number, popupSince?: number) => {
 		const size = pendingSize.current;
 		pendingSize.current = undefined;
-		return request({ action: "state", since, popupSince, pane: size });
+		return request({ action: "state", since, popupId: popupId.current, popupSince, pane: size });
 	});
 	const wake = useRef<() => void>(undefined);
 	useEffect(() => {
@@ -63,6 +64,7 @@ export function useBrowser(request: Run) {
 					setRemote(reply.remote);
 					setCanInstall(reply.canInstall !== false);
 					let next = reply.state;
+					if (previous?.popup?.id === popupId.current && !next?.popup) popupId.current = undefined;
 					if (
 						previous &&
 						(previous.active !== next?.active ||
@@ -172,6 +174,7 @@ export function useBrowser(request: Run) {
 				}
 				if (command.action === "takeover") return;
 				const reply = await run(command);
+				if (command.action === "openPopup") popupId.current = reply.popupId;
 				if (command.action === "resume") human.current = false;
 				if ((command.action === "context" || command.action === "link") && sequence !== interaction.current) return;
 				done?.(reply);

@@ -35,22 +35,35 @@ Run `node test/popup/routing.ts`. Each case starts a fresh disposable persistent
 - With one tab per window, requesting either A or B grants access to and edits only the requested tab. The popup’s active `currentWindow` query agrees with the grant.
 - In headless Chromium 161, the popup’s active `lastFocusedWindow` query still selects B, even for an action on A after `a.bringToFront()`. Background and foreground here refer to that query, not OS focus. Extensions using it instead of `currentWindow` can select the wrong tab.
 
-These probes rely on a known popup URL, experimental Chromium extension commands and non-flat CDP sessions. Separate windows do not isolate extension permissions or profile data. The probes do not establish safe routing for arbitrary extensions or enable extensions in the plugin.
+These probes rely on experimental Chromium extension commands and non-flat CDP sessions. They do not establish safe routing for arbitrary extensions.
 
-### Try the private toolbar in disposable Pi Roam
+### Private action contract
 
-This branch is an experiment, not an extension manager. The normal server doesn't supply an extension directory and rejects popup commands. Only `test/popup/trial.ts` injects the synthetic fixture path into a temporary copy of the server. No user extension, desktop capture, real clipboard or live Pi instance is needed.
+`PI_BROWSER_ACTION` names a flat directory of regular local files, no links or subdirectories. Use ASCII letters and digits, hyphens and underscores in file stems, starting with a letter or digit. Extensions: `.html`, `.js`, `.css`, `.png`, `.json`. Minimal example `manifest.json`:
+
+```json
+{
+  "manifest_version": 3,
+  "name": "Reviewed local action",
+  "version": "1.0",
+  "permissions": ["activeTab", "scripting"],
+  "action": { "default_popup": "popup.html" }
+}
+```
+
+- `scripting` is optional. Only `description` and `action.default_title` may be added. No host permissions, background workers, content scripts, optional permissions or custom security policy. The popup must be a local HTML file in this directory. Use local script files, not inline JavaScript. The plugin applies a restrictive extension-page CSP. Invalid configurations leave actions disabled or fail on opening.
+- Use `chrome.tabs.query({ active: true, currentWindow: true })` once in the popup and retain the returned tab ID, **not** `lastFocusedWindow`. Do not change other tabs, navigate the popup or run side effects on load. The plugin checks Chromium's native popup view, window, index and granted URL before forwarding input, not the extension's subsequent choices. Routing checks happen after extension code starts. Only trusted code is supported.
+- When configured, each pane-created tab in the project profile gets its own Chromium window. Site-created tabs and windows follow Chromium's rules; ambiguous targets aren't supported. One popup per project streams through the existing state poll. The pane forwards clicks, simple typing and navigation keys, not IME, clipboard shortcuts or native menus.
+- Escape, outside clicks, tab changes, page navigation, Resume and viewer loss dismiss the popup. Unwatched streams expire after three seconds. Each invocation uses a fresh unpacked path, not a stable extension ID. The plugin uninstalls on dismissal and closes the context if unload is uncertain. Startup checks for unexpected unpacked extensions before exposing tabs.
+
+### Test a private popup
 
 ```sh
-node --import @earendil-works/pi-roam/v1/testing/register --test test/popup/toolbar.ts
+node --import @earendil-works/pi-roam/v1/testing/register --test test/private-action.test.ts
 node --import @earendil-works/pi-roam/v1/testing/register --test --test-name-pattern='private extension popup' test/e2e.ts
 ```
 
-Set `POPUP_SCREENSHOT` to a new PNG path on the second command to capture the synthetic pane with its address hidden. The test opens two private sessions in one project at the same loopback URL, clicks **Popup probe** beside the address, types a note and clicks Apply in the native popup stream. Verify the title changes only in the intended conversation. The title is page content and will be visible to Pi after Resume.
-
-- The trial opens each pane-created tab in a separate window of one sandboxed persistent Chromium context. This fixes neither `lastFocusedWindow` nor arbitrary extensions. The fixture uses `currentWindow` and caches one tab ID. The server checks its window and index against the active tab target before streaming. Site-created windows and tabs still follow Chromium's normal behavior.
-- Opening always pauses Pi across the project, even in collaborative mode. One action at a time; it requires a private local owner session and no project browser grants. Popup JPEGs ride the pane's existing state poll, not a second request loop. Input is limited to clicks, simple typing and navigation keys. This is not a general keyboard, IME or native menu bridge.
-- Escape, an outside click, switching tabs, navigation, Resume and losing the viewer dismiss the popup. Unwatched streams expire after three seconds. The trial uninstalls the fixture rather than relying on dismissal to revoke `activeTab`. A failed uninstall closes the project context. Dismissal alone never resumes Pi. The profile and fixture are disposable; crash recovery and arbitrary extension permissions are out of scope.
+The tests use only a synthetic unpacked action, sandboxed Chromium and disposable profiles. The end-to-end test uses the real server configuration in a temporary Pi Roam instance with two private sessions at the same loopback URL. It checks consent, popup input, tab-specific changes and revocation when a participant joins. Set `POPUP_SCREENSHOT` to a new PNG path on the second command to capture the synthetic pane with its address hidden.
 
 ## Publish a release
 

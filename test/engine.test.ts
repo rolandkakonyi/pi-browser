@@ -229,6 +229,7 @@ test("manual sign-in releases the project profile, stays private through exit, t
 	assert(Array.isArray(args));
 	assert.equal(args.at(-1), origin);
 	assert(args.includes(`--user-data-dir=${launch.mock.calls[0].arguments[0]}`));
+	assert(args.includes("--disable-extensions"));
 	assert.doesNotMatch(args.join(" "), /private=ignored|#secret|--remote-debugging|--enable-automation|--no-sandbox/);
 	child.emit("spawn");
 	const paused = await state();

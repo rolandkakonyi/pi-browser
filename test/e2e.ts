@@ -23,7 +23,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { type Browser, chromium, type Page } from "playwright";
 import { localServer, pluginRoot } from "./plugin-root.ts";
-import { toolbarTrial } from "./popup/trial.ts";
+import { actionFixture } from "./popup/action.ts";
 
 // Only the model is scripted. Its calls go through code mode, the session worker and the plugin's server facet.
 async function session(server: TestServer, url: string, piece: string[] = [], pair = false) {
@@ -484,7 +484,13 @@ it("streams a private extension popup to only its owner conversation", async (t)
 	const address = site.address();
 	assert(address && typeof address !== "string");
 	const url = `http://127.0.0.1:${address.port}/`;
-	const { root } = await toolbarTrial(t);
+	const { root, fixture } = await actionFixture(t);
+	const previous = process.env.PI_BROWSER_ACTION;
+	process.env.PI_BROWSER_ACTION = fixture;
+	t.after(() => {
+		if (previous === undefined) delete process.env.PI_BROWSER_ACTION;
+		else process.env.PI_BROWSER_ACTION = previous;
+	});
 	const server = await testServer({ ...localServer, plugins: [root, TEST_MODEL_PROVIDER], idleMs: 60_000 }, context);
 	try {
 		await using browser = await chromium.launch({ channel: "chromium", chromiumSandbox: true });
@@ -501,16 +507,24 @@ it("streams a private extension popup to only its owner conversation", async (t)
 		await resume(a).click();
 		await b.getByRole("button", { name: "Take over" }).waitFor();
 		await a.getByLabel("Pi control").selectOption("together");
-		const open = (page: Page) => page.getByRole("button", { name: "Popup probe", exact: true });
+		const open = (page: Page) => page.getByRole("button", { name: "Action", exact: true });
 		const popup = (page: Page) => page.getByAltText("Popup probe", { exact: true });
+		const confirm = async (page: Page) => {
+			await open(page).click();
+			await page.getByRole("button", { name: "Pause Pi and open action" }).click();
+		};
 		await open(a).click();
+		await a.getByText(/see and manage other project tabs/).waitFor();
+		await a.getByRole("button", { name: "Cancel", exact: true }).click();
+		assert.equal(await popup(a).count(), 0);
+		await confirm(a);
 		await popup(a).waitFor();
 		await resume(b).waitFor();
 		assert.equal(await popup(b).count(), 0);
 		await a.keyboard.press("Escape");
 		await popup(a).waitFor({ state: "detached" });
 		await resume(a).waitFor();
-		await open(a).click();
+		await confirm(a);
 		await popup(a).waitFor();
 		await a.getByRole("textbox", { name: "Address" }).click();
 		await popup(a).waitFor({ state: "detached" });
@@ -518,7 +532,7 @@ it("streams a private extension popup to only its owner conversation", async (t)
 			[a, b, "Alpha"],
 			[b, a, "Beta"],
 		] as const) {
-			await open(page).click();
+			await confirm(page);
 			const image = popup(page);
 			await image.waitFor();
 			assert.equal(await popup(other).count(), 0);
@@ -545,7 +559,7 @@ it("streams a private extension popup to only its owner conversation", async (t)
 		}
 		await resume(b).click();
 		await a.getByRole("button", { name: "Pause Pi" }).waitFor();
-		await open(a).click();
+		await confirm(a);
 		await popup(a).waitFor();
 		const guest = await person(server, { name: "Guest", in: [first.workspace], role: "participant" }, context);
 		await open(a).waitFor({ state: "detached" });

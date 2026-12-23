@@ -28,6 +28,7 @@ import { BrowserEngine } from "./engine.ts";
 import { Installer } from "./installer.ts";
 import { messages } from "./messages.ts";
 import { browserPlugin } from "./plugin.ts";
+import { readAction } from "./private-action.ts";
 import type { Reply, Scope } from "./protocol.ts";
 import { sameLocation } from "./remote-browser.ts";
 import type { RemoteHost } from "./remote-proxy.ts";
@@ -80,7 +81,18 @@ export default defineFacet((host) => {
 		};
 		self.open(
 			async () => {
-				engine = new BrowserEngine(join(runtime.value.dataDir, browserPlugin.name), chromium);
+				const directory = process.env.PI_BROWSER_ACTION;
+				const action = directory
+					? await readAction(directory).catch(() => {
+							console.warn("PI_BROWSER_ACTION is unreadable or unsupported. Extension actions are disabled.");
+						})
+					: undefined;
+				engine = new BrowserEngine(
+					join(runtime.value.dataDir, browserPlugin.name),
+					chromium,
+					undefined,
+					action ?? undefined,
+				);
 				return engine;
 			},
 			async (opened) => {

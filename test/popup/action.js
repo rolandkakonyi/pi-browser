@@ -18,6 +18,5 @@ async function start() {
 		});
 		window.close();
 	};
-	document.body.dataset.route = `${tab.windowId}:${tab.index}`;
 }
 void start();

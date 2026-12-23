@@ -4,6 +4,7 @@ import type { BrowserContext, CDPSession, chromium, Page } from "playwright";
 import { diagnostics, pageAction } from "./browser-page.ts";
 import { Desktop } from "./desktop.ts";
 import { Popup, windowPage } from "./popup.ts";
+import { type PrivateAction, prepareActions } from "./private-action.ts";
 import {
 	type BrowserState,
 	type Command,
@@ -197,7 +198,8 @@ class Project {
 	private readonly idleMs: number;
 
 	private readonly remote?: RemoteProfile;
-	private readonly fixture?: string;
+	private readonly action?: PrivateAction;
+	private retiring = 0;
 	popup?: Popup;
 
 	constructor(
@@ -206,9 +208,9 @@ class Project {
 		idleMs: number,
 		control: ProjectControl,
 		remote?: RemoteProfile,
-		fixture?: string,
+		action?: PrivateAction,
 	) {
-		this.fixture = fixture;
+		this.action = action;
 		this.remote = remote;
 		this.control = control;
 		control.profiles.add(this);
@@ -219,6 +221,10 @@ class Project {
 
 	get signingIn() {
 		return !!this.desktop;
+	}
+
+	get toolbar() {
+		return this.desktop || this.closing || this.retiring ? undefined : this.action?.info;
 	}
 
 	async clearPrivate() {
@@ -235,7 +241,7 @@ class Project {
 	private touch() {
 		clearTimeout(this.timer);
 		this.timer = setTimeout(() => {
-			void this.close();
+			void this.close().catch(() => {});
 		}, this.idleMs).unref();
 	}
 
@@ -282,7 +288,13 @@ class Project {
 			group.retired = true;
 			for (const tab of group.tabs) pages.push(tab.page.close());
 		}
-		await Promise.all(pages);
+		// Revocation drops the grant immediately, before Chromium closes the tabs.
+		this.retiring++;
+		try {
+			await Promise.all(pages);
+		} finally {
+			this.retiring--;
+		}
 	}
 
 	private track(group: Group, page: Page) {
@@ -309,7 +321,7 @@ class Project {
 			.launchPersistentContext(this.profile, {
 				channel: "chromium",
 				chromiumSandbox: true,
-				...(this.fixture && { ignoreDefaultArgs: ["--disable-extensions"] }),
+				...(this.action && { ignoreDefaultArgs: ["--disable-extensions"] }),
 				// CDP encodes at the host display scale even when Playwright emulates a page DPR of one.
 				args: [
 					"--force-device-scale-factor=1",
@@ -331,6 +343,7 @@ class Project {
 			})
 			.then(async (context) => {
 				if (this.remote) await restrictRemote(context, this.remote);
+				if (this.action) await prepareActions(context, this.profile);
 
 				context.setDefaultTimeout(10_000);
 				context.setDefaultNavigationTimeout(30_000);
@@ -344,27 +357,50 @@ class Project {
 		const context = await this.context;
 		const blank = this.blank;
 		this.blank = undefined;
-		this.track(group, blank ?? (await (this.fixture ? windowPage(context) : context.newPage())));
+		this.track(group, blank ?? (await (this.action ? windowPage(context) : context.newPage())));
 	}
 
 	async popupAction(conversation: string, command: PopupCommand): Promise<Reply> {
 		const tab = this.groups.get(conversation)?.active;
-		if (!this.fixture || this.desktop || !tab) throw new Error("Private browser tab required.");
+		if (!this.action || !this.toolbar || !tab) throw new Error("Private browser tab required.");
 		if (command.action === "openPopup") {
+			if (command.confirmAction !== this.action.info.id) throw new Error("Confirm the configured action first.");
 			if (this.popup) throw new Error("Close the existing extension popup first.");
+			// An untracked window could belong to a retiring authenticated session.
+			const pages = new Set([...this.groups.values()].flatMap((group) => group.tabs.map((item) => item.page)));
+			if (
+				tab.page
+					.context()
+					.pages()
+					.some((page) => !pages.has(page))
+			)
+				throw new Error("Cannot verify private tabs. Close other browser windows first.");
 			if (tab.id !== command.tab || tab.page.url() !== command.url || siteOrigin(command.url) === "about:blank")
 				throw new Error("The page changed. Open the extension again.");
 			// Always pause before attaching, including collaborative mode.
 			this.control.pause();
 			this.touch();
-			this.popup = new Popup(tab.page, this.fixture, (failed) => {
+			const popup = new Popup(tab.page, this.profile, this.action, (failed) => {
 				this.popup = undefined;
 				// Don't keep a loaded extension or a rejected close promise in the project.
 				if (failed && !this.closing) void this.closeContext().catch(() => {});
 			});
-			await this.popup.ready;
+			this.popup = popup;
+			try {
+				await popup.ready;
+				return { popupId: popup.id };
+			} catch {
+				await popup.close().catch(() => {});
+				throw new Error("Cannot open or verify the configured action. Pi remains paused.");
+			}
 		} else if (this.popup?.page === tab.page && this.control.controller.signal.aborted) {
-			await this.popup.input(command);
+			const popup = this.popup;
+			try {
+				await popup.input(command);
+			} catch {
+				popup.dismiss();
+				throw new Error("Action closed. Check the page before resuming Pi.");
+			}
 		}
 		return {};
 	}
@@ -438,7 +474,10 @@ class Project {
 		)
 			this.control.pause();
 		if (action === "takeover") return {};
-		if (!poll && this.popup && this.popup.page === group.active?.page) await this.popup.close();
+		if (!poll && this.popup && this.popup.page === group.active?.page && action !== "desktop") {
+			if (["mouse", "scroll", "type", "key", "edit", "context"].includes(action)) return {};
+			await this.popup.close();
+		}
 		if (command.action === "desktop") {
 			const origin = siteOrigin(group.active?.page.url());
 			if (origin !== command.origin) throw new Error("The site changed. Confirm the new site before signing in.");
@@ -563,9 +602,9 @@ export class BrowserEngine {
 	private root: string;
 	private chromium: typeof chromium;
 	private idleMs: number;
-	private readonly fixture?: string;
-	constructor(root: string, browser: typeof chromium, idleMs = idleTimeout, fixture?: string) {
-		this.fixture = fixture;
+	private readonly action?: PrivateAction;
+	constructor(root: string, browser: typeof chromium, idleMs = idleTimeout, action?: PrivateAction) {
+		this.action = action;
 		this.root = root;
 		this.chromium = browser;
 		this.idleMs = idleMs;
@@ -575,8 +614,9 @@ export class BrowserEngine {
 			throw new Error("This action is reserved for the browser owner");
 		const popup = command.action === "openPopup" || "popup" in command;
 		const privateOwner =
-			this.fixture &&
+			this.action &&
 			scope.session &&
+			!scope.noFiles &&
 			!scope.machine &&
 			!scope.locked &&
 			!scope.agent &&
@@ -647,14 +687,12 @@ export class BrowserEngine {
 				this.idleMs,
 				this.controlFor(scope),
 				undefined,
-				isolated ? undefined : this.fixture,
+				isolated ? undefined : this.action,
 			);
 			this.projects.set(key, project);
 		}
 		const toolbar = () =>
-			privateOwner &&
-			!project.signingIn &&
-			![...this.grants.values()].some((entry) => entry.project === scope.project);
+			privateOwner && project.toolbar && ![...this.grants.values()].some((entry) => entry.project === scope.project);
 		try {
 			if (popup) {
 				if (!toolbar()) throw new Error("Extensions require a private project profile.");
@@ -669,8 +707,10 @@ export class BrowserEngine {
 			if (command.action === "state") {
 				reply.sharing = sharing;
 				if (reply.state && !reply.state.desktop && toolbar()) {
-					reply.state.toolbar = true;
-					if (reply.state.control === "human")
+					reply.state.toolbar = project.toolbar;
+					// A second pane of the same conversation must not receive popup
+					// pixels, steal focus or keep the extension alive.
+					if (reply.state.control === "human" && command.popupId && command.popupId === project.popup?.id)
 						reply.state.popup = project
 							.popupFor(scope.conversation, reply.state.active)
 							?.watch(command.popupSince);

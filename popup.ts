@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { BrowserContext, CDPSession, Frame, Page } from "playwright";
 import { attach, tabFor, until } from "./popup-cdp.ts";
+import { discardAction, type PrivateAction } from "./private-action.ts";
 import type { PopupCommand, PopupFrame } from "./protocol.ts";
 
 // A fresh window for each pane-created tab. A site can also open a popup
@@ -36,26 +37,36 @@ const keys = new Map([
 ]);
 let revision = 0;
 
-// The only extension is an action-only fixture supplied by a disposable
-// plugin copy. No extension path, CDP method or target comes from a client.
+// Inspect Chromium's native popup view, not a regular tab at the popup URL.
+// activeTab exposes the URL only on the granted tab. A currentWindow check
+// cannot establish which tabs third-party code will choose: trust is required.
+const currentTab = `async () => {
+	if (!chrome.extension.getViews({ type: "popup" }).includes(window)) return false;
+	const tabs = await chrome.tabs.query({ currentWindow: true });
+	const [tab] = tabs;
+	return tabs.length === 1 && tab.active && [tab.windowId, tab.index, tab.url];
+}`;
 export class Popup {
 	readonly id = randomUUID();
 	readonly page: Page;
 	readonly ready: Promise<void>;
 	private root?: CDPSession;
 	private extension?: string;
+	private loading = false;
+	private readonly profile: string;
 	private stream?: Awaited<ReturnType<typeof attach>>;
 	private frame?: PopupFrame;
 	private timer?: NodeJS.Timeout;
 	private closing?: Promise<void>;
 	private readonly release: (failed: boolean) => void;
 
-	constructor(page: Page, fixture: string, release: (failed: boolean) => void) {
+	constructor(page: Page, profile: string, action: PrivateAction, release: (failed: boolean) => void) {
 		this.page = page;
+		this.profile = profile;
 		this.release = release;
 		page.on("framenavigated", this.navigated);
 		page.once("close", this.dismiss);
-		this.ready = this.open(fixture);
+		this.ready = this.open(action);
 		this.ready.catch(this.dismiss);
 	}
 
@@ -63,19 +74,38 @@ export class Popup {
 		if (frame === this.page.mainFrame()) this.dismiss();
 	};
 
-	private async open(path: string) {
+	private async open(action: PrivateAction) {
+		const url = this.page.url();
+		const path = await action.stage(this.profile);
+		if (this.closing) return;
 		const root = await this.page.context().browser()!.newBrowserCDPSession();
 		this.root = root;
-		await this.page.bringToFront();
-		const tab = await tabFor(root, this.page);
-		if (!tab.active) throw new Error("The requested tab isn't active.");
+		this.loading = true;
 		const { id } = await root.send("Extensions.loadUnpacked", { path });
 		this.extension = id;
 		if (this.closing) return;
+		await this.page.bringToFront();
+		const tab = await tabFor(root, this.page);
+		// Chromium grants the foreground tab even when triggerAction names a
+		// background one. Reject windows with additional site-created tabs.
+		const { targetInfos } = await root.send("Target.getTargets", { filter: [{ type: "page" }] });
+		const windows = await Promise.all(
+			targetInfos.map(({ targetId }) => root.send("Browser.getWindowForTarget", { targetId })),
+		);
+		if (
+			!tab.active ||
+			tab.index !== 0 ||
+			windows.filter(({ windowId }) => windowId === tab.windowId).length !== 1 ||
+			this.closing
+		)
+			throw new Error("The requested tab isn't alone and active in its window.");
 		await root.send("Extensions.triggerAction", { id, targetId: tab.targetId });
 		const target = await until(async () => {
+			if (this.closing) throw new Error("Popup dismissed.");
 			const { targetInfos } = await root.send("Target.getTargets", { filter: [{ type: "page" }] });
-			return targetInfos.find((info) => info.url === `chrome-extension://${id}/popup.html`);
+			const matches = targetInfos.filter((info) => info.url === `chrome-extension://${id}/${action.popup}`);
+			if (matches.length > 1) throw new Error("Ambiguous popup target.");
+			return matches[0];
 		}, "action popup");
 		const stream = await attach(
 			root,
@@ -86,16 +116,14 @@ export class Popup {
 			this.dismiss,
 		);
 		this.stream = stream;
-		// The fixture captures its currentWindow tab once, before enabling Apply.
-		const route = await until(
-			() =>
-				stream.send("Runtime.evaluate", {
-					expression: "document.body?.dataset.route",
-					returnByValue: true,
-				}),
-			"popup routing",
-		);
-		if (route !== `${tab.windowId}:${tab.index}`) throw new Error("Extension selected another tab.");
+		await stream.send("Page.enable");
+		const route = await stream.send("Runtime.evaluate", {
+			expression: `(${currentTab})()`,
+			returnByValue: true,
+			awaitPromise: true,
+		});
+		if (!Array.isArray(route) || route[0] !== tab.windowId || route[1] !== tab.index || route[2] !== url)
+			throw new Error("Cannot verify the active tab.");
 		if (!this.closing) {
 			await stream.send("Page.startScreencast", { format: "jpeg", quality: 88 });
 			this.watch();
@@ -103,7 +131,7 @@ export class Popup {
 	}
 
 	watch(since?: number) {
-		if (this.closing || !this.stream) return;
+		if (this.closing || !this.stream || (!this.frame && this.timer)) return;
 		clearTimeout(this.timer);
 		this.timer = setTimeout(this.dismiss, 3000).unref();
 		if (this.frame && since === this.frame.revision) return { ...this.frame, jpeg: undefined };
@@ -151,11 +179,16 @@ export class Popup {
 		try {
 			await this.stream?.dispose(true);
 			// Closing the target alone would leave the activeTab grant behind.
+			if (this.loading && !this.extension) throw new Error("Unconfirmed extension load.");
 			if (this.extension) await this.root?.send("Extensions.uninstall", { id: this.extension });
 			failed = false;
 		} finally {
-			this.release(failed);
 			await this.root?.detach().catch(() => {});
+			try {
+				await discardAction(this.profile);
+			} finally {
+				this.release(failed);
+			}
 		}
 	}
 }

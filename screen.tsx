@@ -22,6 +22,7 @@ type ScreenProps = {
 	pendingSize?: React.RefObject<Viewport | undefined>;
 	mode: "annotate" | "inspect" | undefined;
 	human: boolean;
+	inert?: boolean;
 	shared?: boolean;
 	url?: string;
 	action: Action;
@@ -63,6 +64,7 @@ export function Screen({
 	pendingSize,
 	mode,
 	human,
+	inert,
 	shared,
 	url,
 	action,
@@ -233,7 +235,7 @@ export function Screen({
 		}
 	}, [human, mode, url, viewport, reset]);
 	return (
-		<div ref={stage} className={styles.stage} {...handlers}>
+		<div ref={stage} className={styles.stage} inert={inert} {...handlers}>
 			{menu && <PageMenu target={menu} popup={popup} input={input} action={action} clip={clip} find={find} />}
 			{preview && (
 				<span className={styles.preview} dir="ltr">

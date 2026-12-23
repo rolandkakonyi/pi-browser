@@ -103,6 +103,13 @@
 	border-radius: 8px;
 	box-shadow: 0 4px 20px #0004;
 }
+.consent {
+	width: 350px;
+	box-sizing: border-box;
+	background: var(--semantic-color-background-canvas);
+	padding: 12px;
+	overflow-wrap: anywhere;
+}
 .bar input {
 	min-width: 0;
 }

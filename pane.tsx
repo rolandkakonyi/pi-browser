@@ -37,13 +37,18 @@ function target(value: string) {
 	return /^(localhost|127\.0\.0\.1|\[::1\])(?:[:/?#]|$)/i.test(value) ? `http://${value}` : `https://${value}`;
 }
 
-function ActionPopup({ frame, act }: { frame: PopupFrame; act: Action }) {
+function ActionPopup({ frame, act, name }: { frame: PopupFrame; act: Action; name: string }) {
 	const image = useRef<HTMLImageElement>(null);
 	const popup = frame.id;
 	// Losing the view can revoke the RPC itself. The server also expires
 	// unwatched popups and closes them on sharing or location changes.
 	const dismiss = useEffectEvent(() => act({ action: "dismissPopup", popup }, undefined, () => {}));
 	useEffect(() => {
+		// The owner may have moved on to another input while Chromium was loading.
+		if (document.hidden || document.activeElement !== document.body) {
+			dismiss();
+			return;
+		}
 		image.current?.focus();
 		function outside(event: PointerEvent) {
 			if (event.target !== image.current) dismiss();
@@ -62,7 +67,7 @@ function ActionPopup({ frame, act }: { frame: PopupFrame; act: Action }) {
 		<img
 			ref={image}
 			className={styles.popup}
-			alt="Popup probe"
+			alt={name}
 			draggable={false}
 			tabIndex={-1}
 			src={`data:image/jpeg;base64,${frame.jpeg}`}
@@ -80,10 +85,55 @@ function ActionPopup({ frame, act }: { frame: PopupFrame; act: Action }) {
 				event.preventDefault();
 				event.stopPropagation();
 				if (event.key === "Escape") act({ action: "dismissPopup", popup });
-				else if (!event.metaKey && !event.altKey && !event.ctrlKey)
+				else if (!event.metaKey && !event.altKey && !event.ctrlKey && !event.nativeEvent.isComposing)
 					act({ action: "popupKey", popup, key: event.key });
 			}}
 		/>
+	);
+}
+
+function ActionButton({ state, act, tab }: { state: BrowserState; act: Action; tab: BrowserState["tabs"][number] }) {
+	const [confirm, setConfirm] = useState(false);
+	const action = state.toolbar!;
+	const origin = siteOrigin(tab.url);
+	return (
+		<>
+			<button
+				type="button"
+				title={`${action.name} · pauses Pi`}
+				disabled={origin === "about:blank" || !!state.popup}
+				aria-expanded={confirm || !!state.popup}
+				onClick={() => setConfirm(!confirm)}
+			>
+				Action
+			</button>
+			{confirm && (
+				<div className={`${styles.popup} ${styles.consent}`}>
+					<strong>
+						{action.name} {action.version}
+					</strong>
+					<p>
+						Only open code you trust. It can read and change the signed-in page at <bdi>{origin}</bdi>, see and
+						manage other project tabs, and send data elsewhere. Separate windows don’t isolate permissions.
+					</p>
+					<p>Pi pauses across the project until Resume. Page changes may then be visible to Pi.</p>
+					<button type="button" onClick={() => setConfirm(false)}>
+						Cancel
+					</button>
+					<button
+						type="button"
+						className={styles.primary}
+						onClick={() => {
+							setConfirm(false);
+							act({ action: "openPopup", tab: tab.id, url: tab.url, confirmAction: action.id });
+						}}
+					>
+						Pause Pi and open action
+					</button>
+				</div>
+			)}
+			{state.popup?.jpeg && <ActionPopup key={state.popup.id} name={action.name} frame={state.popup} act={act} />}
+		</>
 	);
 }
 
@@ -182,18 +232,9 @@ function Navigation({
 				<button type="submit" disabled={!draft?.trim()}>
 					Go
 				</button>
-				{state.toolbar && (
-					<button
-						type="button"
-						title="Popup probe · pauses Pi"
-						disabled={siteOrigin(tab?.url) === "about:blank" || !!state.popup}
-						aria-expanded={!!state.popup}
-						onClick={() => tab && act({ action: "openPopup", tab: tab.id, url: tab.url })}
-					>
-						Popup probe
-					</button>
+				{state.toolbar && tab && (
+					<ActionButton key={`${state.toolbar.id}:${tab.url}`} tab={tab} state={state} act={act} />
 				)}
-				{state.toolbar && state.popup?.jpeg && <ActionPopup key={state.popup.id} frame={state.popup} act={act} />}
 			</form>
 		</>
 	);
@@ -755,6 +796,7 @@ function Pane({ browser, run, send, nameOf }: BrowserProps & { browser: ReturnTy
 						<Screen
 							key={state.active}
 							human={human}
+							inert={!!state.popup}
 							shared={!!sharing && sharing.mode !== "private"}
 							url={activeUrl(state)}
 							frame={state.frame}

@@ -29,6 +29,7 @@ export async function attach<T>(
 	const receive = (event: { sessionId: string; message: string }) => {
 		if (event.sessionId !== sessionId) return;
 		const msg = JSON.parse(event.message);
+		if (msg.method === "Page.frameNavigated" && !msg.params.frame.parentId) closed?.();
 		if (msg.method === "Target.attachedToTarget" && msg.params.targetInfo.type === "page")
 			children.push(msg.params.targetInfo.targetId);
 		if (draw && msg.method === "Page.screencastFrame") {
@@ -56,8 +57,11 @@ export async function attach<T>(
 		pending.set(id, response);
 		const timer = setTimeout(() => response.reject(new Error(`No response: ${method}`)), 3000);
 		try {
-			await root.send("Target.sendMessageToTarget", { sessionId, message: JSON.stringify({ id, method, params }) });
-			return await response.promise;
+			const request = root.send("Target.sendMessageToTarget", {
+				sessionId,
+				message: JSON.stringify({ id, method, params }),
+			});
+			return (await Promise.all([request, response.promise]))[1];
 		} finally {
 			pending.delete(id);
 			clearTimeout(timer);
