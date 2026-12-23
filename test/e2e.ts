@@ -258,9 +258,22 @@ it("opens an agent-controlled browser beside chat, suspends control and stages p
 				},
 			});
 		});
+		const menu = page.locator('[aria-label="Page actions"]');
 		await screen.click({ button: "right" });
 		await page.getByRole("menuitem", { name: "Copy link address" }).click();
 		await page.waitForFunction((link) => document.body.dataset.copied === link, `${url}/review`);
+		await menu.waitFor({ state: "detached" });
+		assert.ok(await screen.evaluate((element) => element === document.activeElement));
+
+		// Check real focus after the menu's exit animation; locator.press would refocus the textbox.
+		const search = page.getByRole("textbox", { name: "Find in page" });
+		await screen.click({ button: "right" });
+		await page.getByRole("menuitem", { name: "Find in page" }).click();
+		await menu.waitFor({ state: "detached" });
+		assert.ok(await search.evaluate((element) => element === document.activeElement));
+		await page.keyboard.press("Escape");
+		await search.waitFor({ state: "hidden" });
+
 		await screen.click({ button: "right", position: { x: 20, y: 20 } });
 		await page.getByRole("menuitem", { name: "Save image as" }).click();
 		const imagePath = page.getByRole("textbox", { name: "Image path" });
@@ -269,7 +282,6 @@ it("opens an agent-controlled browser beside chat, suspends control and stages p
 		await imagePath.waitFor({ state: "hidden" });
 		assert.match(await readFile(join(server.home, "fixture.png"), "base64"), /^iVBORw0KGgo/);
 		await screen.press("Control+f");
-		const search = page.getByRole("textbox", { name: "Find in page" });
 		await search.fill("Review this");
 		await search.press("Enter");
 		await search.press("Escape");

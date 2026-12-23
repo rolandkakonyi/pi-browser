@@ -39,7 +39,7 @@ export function PageMenu({
 			<Menu.Root popup={popup}>
 				<Menu.Portal>
 					<Menu.Positioner anchor={anchor} align="start" sideOffset={2}>
-						<Menu.Popup aria-label="Page actions" finalFocus={input}>
+						<Menu.Popup aria-label="Page actions">
 							{link && (
 								<>
 									<Menu.Item onClick={() => action({ action: "new", url: link })}>
