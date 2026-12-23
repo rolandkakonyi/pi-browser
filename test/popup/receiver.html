@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Popup receiver</title>
+<style>
+  body { margin: 0; background: #edf0f3; font: 15px system-ui; color: #25364b; }
+  header { display: flex; padding: 12px; align-items: center; gap: 12px; background: white; }
+  input { flex: 1; padding: 8px; border: 1px solid #c1ccda; border-radius: 6px; }
+  #tab { display: block; }
+  #popup { position: absolute; top: 56px; right: 12px; border-radius: 9px; box-shadow: 0 6px 24px #15233a40; outline: none; }
+</style>
+<header>Browser <input aria-label="Focus check" value="Sentinel"> Popup probe</header>
+<img id="tab" alt="Underlying tab">
+<img id="popup" tabindex="0" alt="Extension popup" hidden>
+<script>
+  const popup = document.querySelector("#popup");
+  popup.onclick = (event) => {
+    popup.focus();
+    window.clickAt(event.offsetX, event.offsetY);
+  };
+  popup.onkeydown = (event) => {
+    event.preventDefault();
+    window.key(event.key, event.code, event.keyCode);
+  };
+  window.addEventListener("blur", () => { document.body.dataset.blurred = "true"; });
+  window.frame = async (jpeg) => {
+    const image = new Image();
+    image.src = `data:image/jpeg;base64,${jpeg}`;
+    await image.decode();
+    popup.src = image.src;
+    await popup.decode();
+    popup.hidden = false;
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    const pixels = ctx.getImageData(0, 0, image.width, image.height).data;
+    let orange = 0;
+    let green = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      const r = pixels[i], g = pixels[i+1], b = pixels[i+2];
+      if (r > 225 && g > 65 && g < 140 && b < 60) orange++;
+      if (g > 220 && r < 50 && b < 50) green++;
+    }
+    return { orange, green, width: image.width, height: image.height };
+  };
+</script>

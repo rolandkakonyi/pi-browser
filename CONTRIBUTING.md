@@ -19,6 +19,16 @@ On Linux, use `npm exec -- playwright install --with-deps chromium --no-shell` i
 
 The tests use disposable profiles, loopback sites and a scripted model. They do not need a personal browser session or model credentials. The end-to-end suite launches Pi Roam, a browser for its UI and a second browser for the streamed page.
 
+### Probe extension action popups
+
+Run `node test/popup/probe.ts` separately. Add `--preview` to watch the scripted receiver or `--save=/path/to/empty-directory` to save two receiver screenshots. The probe loads only the unpacked test extension in disposable, sandboxed headless Chromium. A second browser displays the popup's CDP screencast over a still of the underlying tab and forwards clicks and keys. No Pi instance, desktop capture or OS input is involved.
+
+- The fixture uses only `activeTab` and `scripting`. It checks access to two tabs with the same URL, including a deliberate request against the background tab. On Chromium 161 the foreground tab receives the grant instead. The probe maps tab IDs to page targets and checks which tab Chromium actually selected.
+- Opening the popup URL as a regular tab does not grant access. Closing the action popup does not revoke access: it survives same-origin navigation but not a change of origin.
+- Compare the native select with a fixture that opts into `appearance: base-select`. Green pixels mark options painted in the popup. The probe checks keyboard selection in the first case, pointer selection in the second and a change event in both. It reports whether tab switches, outside page clicks and Escape dismiss the popup, then explicitly closes any remaining target.
+
+This tests a single window and a known popup URL, not arbitrary extension compatibility, OS focus or safe routing between conversations. It relies on experimental Chromium extension commands and non-flat CDP sessions. It does not enable extensions in the plugin.
+
 ## Publish a release
 
 Keep `package.json`, `package-lock.json`, `plugin.json` and the changelog on the same version. Run the checks above and inspect `npm pack --dry-run --ignore-scripts`. Publish a GitHub Release tagged `v<version>` from a commit on `main`. Mark a prerelease version such as `v1.2.0-rc.1` as a GitHub prerelease. Stable releases publish to npm’s `latest` tag; prereleases use `next`. Drafts and tag pushes alone do not publish.
