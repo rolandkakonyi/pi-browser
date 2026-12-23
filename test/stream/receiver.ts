@@ -1,4 +1,4 @@
-export type Mode = "poll" | "event" | "canvas" | "retina";
+export type Mode = "poll" | "event" | "canvas" | "retina" | "moq";
 
 declare global {
 	interface Window {
@@ -13,7 +13,7 @@ declare global {
 export async function receive({ mode, reference, duration }: { mode: Mode; reference: string; duration: number }) {
 	const eventDriven = mode !== "poll";
 	const scale = mode === "retina" ? 2 : 1;
-	const bitmap = mode === "canvas" || mode === "retina";
+	const bitmap = mode === "canvas" || mode === "retina" || mode === "moq";
 	const surface = bitmap ? document.createElement("canvas") : new Image();
 	surface.width = 800 * scale;
 	surface.height = 600 * scale;
@@ -27,6 +27,17 @@ export async function receive({ mode, reference, duration }: { mode: Mode; refer
 	let bytes = 0;
 	let failure: unknown;
 	async function pump() {
+		if (mode === "moq" && surface instanceof HTMLCanvasElement) {
+			await window.video(
+				surface,
+				(size) => {
+					if (size === undefined) received++;
+					else bytes += size;
+				},
+				() => done,
+			);
+			return;
+		}
 		// Mirror the pane's single in-flight state request and 30/5 Hz pacing.
 		let revision = 0;
 		let activeUntil = 0;
@@ -81,22 +92,31 @@ export async function receive({ mode, reference, duration }: { mode: Mode; refer
 	canvas.width = 1600;
 	canvas.height = 1200;
 	const g = canvas.getContext("2d", { willReadFrequently: true })!;
-	function crop(image: CanvasImageSource) {
+	function quality(image: CanvasImageSource, offset = 0) {
+		// The rows move up by one CSS pixel per source tick. Align the
+		// lossless 2x crop to the marker the receiver actually saw.
+		const height = offset ? 680 : 1100;
+		g.drawImage(lossless, 0, 0);
+		const a = g.getImageData(40, 70 + 2 * offset, 1260, height).data;
 		g.drawImage(image, 0, 0, 1600, 1200);
-		return g.getImageData(40, 70, 1260, 1100).data;
+		const b = g.getImageData(40, 70, 1260, height).data;
+		let error = 0;
+		for (let i = 0; i < a.length; i++) if (i % 4 !== 3) error += (a[i] - b[i]) ** 2;
+		return 10 * Math.log10(255 ** 2 / (error / (a.length * 0.75)));
 	}
-	const a = crop(lossless),
-		b = crop(surface);
-	let error = 0;
-	for (let i = 0; i < a.length; i++) if (i % 4 !== 3) error += (a[i] - b[i]) ** 2;
-	const psnr = 10 * Math.log10(255 ** 2 / (error / (a.length * 0.75)));
+	const psnr = quality(surface);
 	const still = canvas.toDataURL("image/png");
 	// Sample one line through the centres of twelve 16 CSS pixel markers.
-	canvas.width = 192;
-	canvas.height = 1;
+	const snapshot = document.createElement("canvas");
+	snapshot.width = surface.width;
+	snapshot.height = surface.height;
+	const row = document.createElement("canvas");
+	row.width = 192;
+	row.height = 1;
+	const scan = row.getContext("2d", { willReadFrequently: true })!;
 	function sample() {
-		g.drawImage(surface, 0, 16 * scale, 192 * scale, 1, 0, 0, 192, 1);
-		const line = g.getImageData(0, 0, 192, 1).data;
+		scan.drawImage(surface, 0, 16 * scale, 192 * scale, 1, 0, 0, 192, 1);
+		const line = scan.getImageData(0, 0, 192, 1).data;
 		let value = 0;
 		for (let i = 0; i < 12; i++) if (line[(i * 16 + 8) * 4] > 128) value += 1 << i;
 		return value;
@@ -108,6 +128,7 @@ export async function receive({ mode, reference, duration }: { mode: Mode; refer
 		async measure() {
 			const sent: number[] = [];
 			const latency: number[] = [];
+			let offset = 0;
 			let changes = 0,
 				previous = 0;
 			const start = performance.now();
@@ -123,6 +144,10 @@ export async function receive({ mode, reference, duration }: { mode: Mode; refer
 				if ((marker & 255) !== previous) {
 					changes++;
 					previous = marker & 255;
+					if (!offset && previous >= 60 && previous <= 190) {
+						offset = previous;
+						snapshot.getContext("2d")!.drawImage(surface, 0, 0);
+					}
 				}
 				if (keys > latency.length) {
 					if (keys !== latency.length + 1 || keys > sent.length)
@@ -147,7 +172,8 @@ export async function receive({ mode, reference, duration }: { mode: Mode; refer
 					};
 					await task;
 					if (failure) throw failure;
-					return stats;
+					if (!offset) throw new Error("No motion sample");
+					return { ...stats, movingPSNR: quality(snapshot, offset), offset };
 				}
 				if (elapsed > duration + 7000) throw new Error("Missing key pixels");
 			}

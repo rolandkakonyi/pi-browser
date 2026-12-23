@@ -7,8 +7,11 @@ import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { type Browser, chromium } from "playwright";
+import { bundle, transport } from "../moq/relay.ts";
 import { type Mode, receive } from "./receiver.ts";
 
+const moq = process.argv.find((arg) => arg.startsWith("--moq="))?.slice(6);
+const client = moq ? await bundle(moq) : undefined;
 const directory = await mkdtemp(join(tmpdir(), "browser-stream-"));
 console.log("Results:", directory);
 const viewport = { width: 800, height: 600 };
@@ -32,23 +35,11 @@ async function meter(browser: Browser) {
 
 async function trial(mode: Mode, link: Link, iteration: number) {
 	const { oneWay, mbps } = links[link];
+	using video = mode === "moq" && moq ? await transport(moq, oneWay, mbps) : undefined;
 	const scale = mode === "retina" ? 2 : 1;
-	await using source = await chromium.launch({ ...options, args: [`--force-device-scale-factor=${scale}`] });
-	const page = await source.newPage({ viewport, deviceScaleFactor: scale });
-	await page.setContent(fixture);
-	const cdp = await page.context().newCDPSession(page);
-	await cdp.send("Emulation.setVisibleSize", viewport);
 	let revision = 0;
 	let latest: Buffer | undefined;
 	let wake: (() => void) | undefined;
-	cdp.on("Page.screencastFrame", ({ sessionId, data }) => {
-		void cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
-		latest = Buffer.from(data, "base64");
-		revision++;
-		wake?.();
-	});
-	await cdp.send("Page.startScreencast", { format: "jpeg", quality: 88 });
-
 	// Synthetic frames only. Model link delay and serialization separately
 	// from encoding, using a single loopback binary response at a time.
 	let pending = false;
@@ -71,7 +62,7 @@ async function trial(mode: Mode, link: Link, iteration: number) {
 		}
 		pending = true;
 		const since = Number(req.url.split("=")[1]);
-		if (oneWay) await delay(oneWay);
+		if (oneWay && !video) await delay(oneWay);
 		if (mode !== "poll" && since === revision) {
 			await new Promise<void>((resolve) => {
 				const timeout = setTimeout(resolve, 200);
@@ -84,7 +75,7 @@ async function trial(mode: Mode, link: Link, iteration: number) {
 		}
 		const frame = since === revision ? undefined : latest;
 		const number = revision;
-		const ms = oneWay + (mbps && frame ? (frame.length * 8) / 1000 / mbps : 0);
+		const ms = video ? 0 : oneWay + (mbps && frame ? (frame.length * 8) / 1000 / mbps : 0);
 		if (ms) await delay(ms);
 		if (frame)
 			res.writeHead(200, { "Content-Type": "image/jpeg", revision: number, "Content-Length": frame.length }).end(
@@ -97,6 +88,19 @@ async function trial(mode: Mode, link: Link, iteration: number) {
 	await once(server, "listening");
 	const address = server.address();
 	assert(address && typeof address !== "string");
+	await using source = await chromium.launch({ ...options, args: [`--force-device-scale-factor=${scale}`] });
+	const page = await source.newPage({ viewport, deviceScaleFactor: scale });
+	await page.setContent(fixture);
+	const cdp = await page.context().newCDPSession(page);
+	await cdp.send("Emulation.setVisibleSize", viewport);
+	cdp.on("Page.screencastFrame", ({ sessionId, data }) => {
+		void cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
+		latest = Buffer.from(data, "base64");
+		revision++;
+		wake?.();
+	});
+	await cdp.send("Page.startScreencast", { format: "jpeg", quality: 88 });
+
 	await using viewer = await chromium.launch(options);
 	const pane = await viewer.newPage({ viewport, deviceScaleFactor: 2 });
 	await pane.goto(`http://127.0.0.1:${address.port}/`);
@@ -104,6 +108,15 @@ async function trial(mode: Mode, link: Link, iteration: number) {
 		if (oneWay) await delay(oneWay);
 		await page.keyboard.press("x");
 	});
+	const version =
+		video && client
+			? await Promise.race([
+					video.connect(source, pane, client),
+					delay(12000, 0, { ref: false }).then(() => {
+						throw new Error("MoQ handshake timed out");
+					}),
+				])
+			: undefined;
 	const receiver = await pane.evaluateHandle(receive, { mode, reference, duration: 2200 });
 	const psnr = await receiver.evaluate((r) => r.psnr);
 	if (iteration === 0 && link === "local") {
@@ -115,17 +128,25 @@ async function trial(mode: Mode, link: Link, iteration: number) {
 	const before = (await cpu()) + (await clientCpu());
 	const start = performance.now();
 	const first = revision;
+	const firstBytes = video?.bytes ?? 0;
 	await page.evaluate(() => window.startMotion());
-	const motion = await receiver.evaluate((r) => r.measure());
+	const motion = await Promise.race([
+		receiver.evaluate((r) => r.measure()),
+		delay(15000, 0, { ref: false }).then(() => {
+			throw new Error("Stream measurement timed out");
+		}),
+	]);
 	const { frames, ...result } = await page.evaluate(() => window.stopMotion());
 	const elapsed = performance.now() - start;
 	const cores = (((await cpu()) + (await clientCpu()) - before) * 1000) / elapsed;
+	video?.check();
 	assert(!overlap);
 	assert.equal(result.keys, "xxxxx");
 	assert.equal(result.width, viewport.width);
 	assert.equal(result.height, viewport.height);
 	assert(motion.changes > 0);
-	assert(Number.isFinite(psnr));
+	assert(Number.isFinite(psnr) && Number.isFinite(motion.movingPSNR));
+	if (video) assert(video.bytes > firstBytes);
 	// Canonical application result; JPEG quality and frame counts are separate observations.
 	const output_hash = createHash("sha256").update(JSON.stringify(result)).digest("hex");
 	const sorted = motion.latency.toSorted((a, b) => a - b);
@@ -138,6 +159,9 @@ async function trial(mode: Mode, link: Link, iteration: number) {
 		host: hostname(),
 		context: `Node ${process.version} ${process.arch}, Chromium ${source.version()}, 800x600, viewer DPR 2, JPEG 88, ${link}`,
 		...motion,
+		version,
+		udpMbps: video ? ((video.bytes - firstBytes) * 8) / 1000 / elapsed : undefined,
+		dropped: video?.dropped,
 		psnr,
 		cores,
 		sourceFps: (frames * 1000) / elapsed,
@@ -174,7 +198,11 @@ type Sample = Awaited<ReturnType<typeof trial>>;
 const warmups: Sample[] = [],
 	runs: Sample[] = [];
 for (const link of ["local", "near", "distant", "constrained"] as const) {
-	const modes: Mode[] = link === "local" ? ["poll", "event", "canvas", "retina"] : ["poll", "event"];
+	const modes: Mode[] = moq
+		? ["event", "moq"]
+		: link === "local"
+			? ["poll", "event", "canvas", "retina"]
+			: ["poll", "event"];
 	const count = process.argv.includes("--quick") ? 0 : 5;
 	for (let i = 0; i <= count; i++) {
 		for (const mode of modes) {

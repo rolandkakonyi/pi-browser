@@ -31,7 +31,25 @@ The source animates text at 800×600 CSS pixels. A second browser at 2× density
 
 The receiver reads a pixel marker on animation ticks. FPS counts distinct sampled frames, not physical display refreshes. Latency runs from sending each of five synthetic keys to seeing its updated marker. The probe checks the final application result across runs and reports text-crop PSNR against the 2× reference, JPEG payload rate and approximate combined Chromium CPU cores (excluding Node).
 
-This isolates capture, pacing and decoding. It does not exercise React, Pi's transport, real packet loss or video codecs. Simulated links delay each response by propagation and payload size; they do not model congestion control.
+This isolates capture, pacing and decoding. It does not exercise React or Pi's transport. For JPEG, simulated links delay each response by propagation and payload size; they do not model congestion control.
+
+### Compare event-driven JPEG with MoQ video
+
+The optional MoQ probe needs a **trusted, disposable** directory outside the checkout. Install [`@moq/net`](https://www.npmjs.com/package/@moq/net) there and place the checksum-verified [moq-relay 0.22.4](https://github.com/moq-dev/moq/releases/tag/moq-relay-v0.22.4) executable at `$deps/moq-relay`. The client is bundled locally with the esbuild installed by Pi's development dependencies. Neither MoQ component is needed by the plugin.
+
+```sh
+deps=$(mktemp -d)
+npm install --prefix "$deps" --ignore-scripts --no-audit --no-fund @moq/net@0.22.2
+# Put the verified executable in "$deps" before continuing.
+node test/stream/probe.ts --moq="$deps" --quick
+node test/stream/probe.ts --moq="$deps"
+```
+
+This runs alternating `event` and `moq` trials for each link. The probe starts a fresh loopback-only relay with a generated certificate per video trial. It pins the certificate in both clients, requires `moq-transport-22` over WebTransport, and disables WebSocket fallback. The anonymous `demo` namespace is **only for synthetic data**. No relay, extension or video stream is added to Pi.
+
+Both modes start with the same CDP JPEG capture. A separate local page feeds those frames into WebCodecs in real-time H.264 mode (2.5 Mbit/s target, hardware preferred, no guarantee of hardware acceleration). Each keyframe starts a new MoQ group. The subscriber decodes directly into a canvas without a playout buffer. Use Chromium with AVC encode and decode support.
+
+The video link delays QUIC packets in both directions between relay and viewer. The constrained downlink serializes UDP payloads at 5 Mbit/s and drops packets above 250 ms of queued data. Input follows the same separate simulated path in both modes. `mbps` counts media payload; `udpMbps` includes QUIC overhead on the subscriber downlink. `movingPSNR` compares a moving text crop with a lossless reference aligned by the frame marker. Setup time, Node and relay CPU are excluded. Results compare complete delivery paths, not the isolated effect of QUIC versus another transport.
 
 ## Publish a release
 
