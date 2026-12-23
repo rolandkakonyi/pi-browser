@@ -3,6 +3,8 @@ import { afterEach, beforeEach, it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { type PageStandIns, pageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
 import { fireEvent, waitFor } from "@testing-library/dom";
+import { useState } from "react";
+import { FrameSurface } from "../frame-surface.tsx";
 import { BrowserPane } from "../pane.tsx";
 import type { Annotation, BrowserState, Command, Reply } from "../protocol.ts";
 
@@ -422,6 +424,70 @@ it("navigates local sites, rotates a mobile viewport and inspects without clicki
 	select(210, 120);
 	await page.screen.findByText("<h1>Title</h1>");
 	assert.deepEqual(commands.at(-1), { action: "inspect", x: 422, y: 195 });
+});
+
+it("paints complete frames, skips superseded JPEGs and discards late decodes after switching", async (t) => {
+	const drawn: ImageBitmap[] = [];
+	t.mock.method(window.HTMLCanvasElement.prototype, "getContext", () => ({
+		drawImage: (bitmap: ImageBitmap) => drawn.push(bitmap),
+	}));
+	const decodes: { size: number; result: PromiseWithResolvers<ImageBitmap> }[] = [];
+	Object.defineProperty(globalThis, "createImageBitmap", {
+		configurable: true,
+		value: (blob: Blob) => {
+			// StrictMode replays mounts. Hold decodes only on updates.
+			if (blob.size === 0) return { width: 800, height: 600, close() {} };
+			if (blob.size === 5) throw new Error("Decode unavailable");
+			const result = Promise.withResolvers<ImageBitmap>();
+			decodes.push({ size: blob.size, result });
+			return result.promise;
+		},
+	});
+	t.after(() => {
+		Reflect.deleteProperty(globalThis, "createImageBitmap");
+	});
+	function Harness() {
+		const [revision, setRevision] = useState(0);
+		return (
+			<div>
+				<FrameSurface key={revision === 5 ? "b" : "a"} frame={new Uint8Array(revision)} />
+				<button type="button" onClick={() => setRevision(revision + 1)}>{`revision ${revision}`}</button>
+			</div>
+		);
+	}
+	page.render(<Harness />);
+	const next = await page.screen.findByText("revision 0");
+	const first = page.screen.getByRole("img", { name: "Browser page" }) as HTMLCanvasElement;
+	await page.user.click(next);
+	drawn.length = 0;
+	await page.user.click(next);
+	await page.user.click(next);
+	assert.deepEqual(
+		decodes.map((d) => d.size),
+		[1],
+	);
+	const bitmap = { width: 1600, height: 1200, close: t.mock.fn() };
+	decodes[0].result.resolve(bitmap);
+	await waitFor(() => assert.equal(bitmap.close.mock.callCount(), 1));
+	assert.deepEqual(drawn, [bitmap]);
+	assert.deepEqual([first.width, first.height], [1600, 1200]);
+	assert.deepEqual(
+		decodes.map((d) => d.size),
+		[1, 3],
+	);
+	await page.user.click(next);
+	await page.user.click(next);
+	assert.equal(first.width, 0);
+	const late = { ...bitmap, close: t.mock.fn() };
+	decodes[1].result.resolve(late);
+	await waitFor(() => assert.equal(late.close.mock.callCount(), 1));
+	assert.deepEqual(drawn, [bitmap]);
+	assert.deepEqual(
+		decodes.map((d) => d.size),
+		[1, 3],
+	);
+	const fallback = await page.screen.findByAltText("Browser page");
+	assert.match(fallback.getAttribute("src")!, /^blob:/);
 });
 
 it("revokes each frame URL when it is replaced or the screen closes", async (t) => {

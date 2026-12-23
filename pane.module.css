@@ -188,6 +188,7 @@
 .input[data-mode] {
 	cursor: crosshair;
 }
+.input canvas,
 .input img {
 	width: 100%;
 	height: 100%;

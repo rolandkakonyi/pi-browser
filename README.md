@@ -56,6 +56,8 @@ People in the same conversation see the same page. The footer briefly identifies
 
 The pane requests the latest JPEG one at a time. If nothing changed, the server waits for a new frame or up to 200 ms before refreshing access, layout and page information. Input doesn't wait for a frame. Animated pages can use more bandwidth than the timer-based stream.
 
+The pane keeps the last complete frame visible while it decodes the next one. If frames arrive faster than it can draw them, it skips ahead to the newest waiting frame. Browsers without bitmap or canvas support use an image element instead.
+
 Set `PI_BROWSER_DEVICE_SCALE=2` when starting the Pi server to opt into 2× capture. This changes the device pixel ratio seen by sites in **all** new background browser profiles on that instance, including shared and SSH browsers. It does not change the CSS viewport, input coordinates or agent screenshot dimensions. More pixels can cost bandwidth and reduce frame rate. Leave it unset for 1×. There is no live profile switch.
 
 ### Test a responsive layout

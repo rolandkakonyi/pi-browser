@@ -41,7 +41,7 @@ Run a single local trial against the checked-out plugin:
 node --import @earendil-works/pi-roam/v1/testing/register --test test/stream/pane.ts
 ```
 
-This launches a disposable Pi Roam server and sandboxed Chromium for the host and the streamed fixture. The `PANE` JSON records distinct image markers sampled at animation ticks, ticks with an image still loading, and nine key-to-pixel timings including Playwright dispatch. It checks click coordinates, device-pixel stripe contrast and the final application result. It does not measure physical display refreshes. Set `PI_BROWSER_DEVICE_SCALE=2` for an independent HiDPI check.
+This launches a disposable Pi Roam server and sandboxed Chromium for the host and the streamed fixture. The `PANE` JSON records the active renderer (`canvas` or `img`), distinct image markers sampled at animation ticks, and nine key-to-pixel timings including Playwright dispatch. `decoding` counts ticks where the image element has no readable frame while loading, not the time spent decoding. A canvas keeps the previous frame available. It checks click coordinates, device-pixel stripe contrast and the final application result. It does not measure physical display refreshes. Set `PI_BROWSER_DEVICE_SCALE=2` for an independent HiDPI check.
 
 For a comparison, use the same test files, dependencies and machine for both plugin revisions. Run one fresh process per trial, warm up each revision once and alternate baseline and candidate at least five more times. Compare only matching output hashes and execution contexts.
 
