@@ -11,13 +11,15 @@ Open a real Chromium tab beside your Pi Roam conversation. Ask Pi to try a workf
 In **Plugins → Add plugin**, paste the following source, review it and install:
 
 ```text
-git:github.com/rolandkakonyi/pi-roam-browser@main
+npm:pi-roam-browser
 ```
+
+To follow the development branch instead, use `git:github.com/rolandkakonyi/pi-roam-browser@main`.
 
 Open an owner-only session with a working folder on **This device**, then choose **+ → Browser**. Select **Install Chromium** if prompted. The plugin downloads Playwright's matching Chromium build on the Pi Roam server. It doesn't use your personal Chrome profile.
 
 - **Requirements:** Pi Roam 1.10 or later in the 1.x series, network access for installation, and a host that supports sandboxed Chromium. For Linux setup, see [Contributing](CONTRIBUTING.md#run-locally).
-- **Updates:** `@main` follows the branch when you update the plugin. To pin a release, replace `@main` with a [published tag](https://github.com/rolandkakonyi/pi-roam-browser/releases). Install only sources you trust: plugin code runs on the server.
+- **Updates:** To pin a release, use `npm:pi-roam-browser@0.1.1` or replace `@main` in the Git source with a [published tag](https://github.com/rolandkakonyi/pi-roam-browser/releases). Install only sources you trust: plugin code runs on the server.
 
 ## Try it
 
