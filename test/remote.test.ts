@@ -1,3 +1,4 @@
+/// <reference lib="esnext.disposable" />
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -15,15 +16,24 @@ import type { Command, Scope } from "../protocol.ts";
 import { remoteOrigin, remoteProxy } from "../remote-proxy.ts";
 
 async function fixture(t: TestContext) {
+	// TestContext.after runs in registration order. Release all profile and
+	// working-directory handles before removing the fixture on Windows.
+	const cleanup = new AsyncDisposableStack();
+	t.after(() => cleanup.disposeAsync());
 	const home = await mkdtemp(join(tmpdir(), "browser-ssh-"));
+	cleanup.defer(() => rm(home, { recursive: true, force: true }));
 	const daemon = piEnvDaemons().local;
 	assert.ok(daemon);
 	const connection = new Connection({ command: [daemon] });
+	cleanup.defer(() => connection.close());
 	const hits: string[] = [];
 	const trapped: string[] = [];
 	const trap = createServer((req, res) => {
 		trapped.push(req.url!);
 		res.end();
+	});
+	cleanup.defer(() => {
+		trap.close();
 	});
 	trap.listen(0, "127.0.0.1");
 	await once(trap, "listening");
@@ -41,18 +51,15 @@ async function fixture(t: TestContext) {
 		}
 		res.writeHead(200, { "content-type": "text/html" }).end("<title>SSH fixture</title>");
 	});
+	cleanup.defer(() => {
+		server.close();
+	});
 	server.listen(0, "127.0.0.1");
 	await once(server, "listening");
 	const address = server.address();
 	assert(address && typeof address !== "string");
 	const origin = remoteOrigin(`http://localhost:${address.port}`);
-	t.after(async () => {
-		server.close();
-		trap.close();
-		await connection.close();
-		await rm(home, { recursive: true, force: true });
-	});
-	return { home, host: { connection, home }, origin, hits, trapped, other };
+	return { cleanup, home, host: { connection, home }, origin, hits, trapped, other };
 }
 
 function credentials(proxy: { username: string; password: string }) {
@@ -60,13 +67,13 @@ function credentials(proxy: { username: string; password: string }) {
 }
 
 test("remote proxy requires authentication and forwards HTTP only to its single approved remote origin", async (t) => {
-	const { host, origin, hits } = await fixture(t);
+	const { cleanup, host, origin, hits } = await fixture(t);
 	const { proxy, close } = await remoteProxy(
 		async () => host,
 		origin,
 		() => assert.fail("helper lost"),
 	);
-	t.after(close);
+	cleanup.defer(close);
 	async function post(path: string, auth = credentials(proxy)) {
 		const req = request(proxy.server, {
 			method: "POST",
@@ -90,14 +97,14 @@ test("remote proxy requires authentication and forwards HTTP only to its single 
 });
 
 test("only an authenticated CONNECT to the approved HTTPS authority reaches the remote socket", async (t) => {
-	const { host, origin, hits } = await fixture(t);
+	const { cleanup, host, origin, hits } = await fixture(t);
 	origin.protocol = "https:";
 	const { proxy, close } = await remoteProxy(
 		async () => host,
 		origin,
 		() => assert.fail("helper lost"),
 	);
-	t.after(close);
+	cleanup.defer(close);
 	async function tunnel(authority: string, auth = credentials(proxy)) {
 		const socket = connect(Number(new URL(proxy.server).port), "127.0.0.1");
 		socket.write(
@@ -115,7 +122,7 @@ test("only an authenticated CONNECT to the approved HTTPS authority reaches the 
 });
 
 test("an existing CONNECT tunnel stops forwarding when the owner loses access", async (t) => {
-	const { host, origin, hits } = await fixture(t);
+	const { cleanup, host, origin, hits } = await fixture(t);
 	origin.protocol = "https:";
 	let permitted = true;
 	const lost = t.mock.fn();
@@ -127,9 +134,11 @@ test("an existing CONNECT tunnel stops forwarding when the owner loses access", 
 		origin,
 		lost,
 	);
-	t.after(close);
+	cleanup.defer(close);
 	const socket = connect(Number(new URL(proxy.server).port), "127.0.0.1");
-	t.after(() => socket.destroy());
+	cleanup.defer(() => {
+		socket.destroy();
+	});
 	socket.write(
 		`CONNECT ${origin.host} HTTP/1.1\r\nHost: ${origin.host}\r\nProxy-Authorization: ${credentials(proxy)}\r\n\r\nGET /first HTTP/1.1\r\nHost: ${origin.host}\r\n\r\n`,
 	);
@@ -152,9 +161,9 @@ const scope: Scope = {
 };
 
 test("only owner opt-in opens SSH; a disposable, proxied browser shares the project pause but not its data", async (t) => {
-	const { home, host, origin, hits, trapped, other } = await fixture(t);
+	const { cleanup, home, host, origin, hits, trapped, other } = await fixture(t);
 	const engine = new BrowserEngine(join(home, "profiles"), chromium);
-	t.after(() => engine.close());
+	cleanup.defer(() => engine.close());
 	const launch = t.mock.method(chromium, "launchPersistentContext");
 	const reach = t.mock.fn(async () => host);
 	const local = { ...scope, machine: undefined, conversation: "local", agent: true };
@@ -235,9 +244,9 @@ test("only owner opt-in opens SSH; a disposable, proxied browser shares the proj
 });
 
 test("SSH never falls back to local loopback when the stdio helper fails", async (t) => {
-	const { home, host, origin, hits } = await fixture(t);
+	const { cleanup, home, host, origin, hits } = await fixture(t);
 	const engine = new BrowserEngine(join(home, "profiles"), chromium);
-	t.after(() => engine.close());
+	cleanup.defer(() => engine.close());
 	const reach = async () => host;
 	await engine.run(scope, { action: "connect", machine: scope.machine!, origin: origin.origin }, reach);
 	const grant = (await engine.run(scope, { action: "state" }, reach)).state!.remote!.id;
@@ -248,9 +257,9 @@ test("SSH never falls back to local loopback when the stdio helper fails", async
 });
 
 test("SSH approvals end on location or connection changes; stale pane input cannot launch local Chromium", async (t) => {
-	const { home, host, origin } = await fixture(t);
+	const { cleanup, home, host, origin } = await fixture(t);
 	const engine = new BrowserEngine(join(home, "profiles"), chromium);
-	t.after(() => engine.close());
+	cleanup.defer(() => engine.close());
 	const launch = t.mock.method(chromium, "launchPersistentContext");
 	const reach = async () => host;
 	const approve = { action: "connect", machine: scope.machine!, origin: origin.origin } as const;
@@ -277,7 +286,7 @@ function probe(server: string, auth: string, origin: URL) {
 }
 
 test("a background request after access is revoked cannot start a helper", async (t) => {
-	const { host, origin, hits } = await fixture(t);
+	const { cleanup, host, origin, hits } = await fixture(t);
 	let allowed = true;
 	const lost = t.mock.fn();
 	const { proxy, close } = await remoteProxy(
@@ -288,7 +297,7 @@ test("a background request after access is revoked cannot start a helper", async
 		origin,
 		lost,
 	);
-	t.after(close);
+	cleanup.defer(close);
 	const requests = t.mock.method(host.connection, "request");
 	allowed = false;
 	await assert.rejects(probe(proxy.server, credentials(proxy), origin));
@@ -298,7 +307,7 @@ test("a background request after access is revoked cannot start a helper", async
 });
 
 test("restarting the daemon on the same connection cannot carry over SSH approval", async (t) => {
-	const { home, origin, hits } = await fixture(t);
+	const { cleanup, home, origin, hits } = await fixture(t);
 	const daemon = piEnvDaemons().local!;
 	let interrupt: () => void;
 	const connection = new Connection({
@@ -319,10 +328,10 @@ test("restarting the daemon on the same connection cannot carry over SSH approva
 			};
 		},
 	});
-	t.after(() => connection.close());
+	cleanup.defer(() => connection.close());
 	const lost = t.mock.fn();
 	const { proxy, close } = await remoteProxy(async () => ({ connection, home }), origin, lost);
-	t.after(close);
+	cleanup.defer(close);
 	const before = await connection.session();
 	interrupt!();
 	assert.notEqual(await connection.session(), before);
