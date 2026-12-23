@@ -278,6 +278,12 @@ test("isolated sharing starts fresh, restricts participants and revokes their ac
 	await run({ action: "mouse", event: "click", x: 20, y: 20 }, member);
 	await assert.rejects(run({ action: "tabs" }), /human control/);
 	await assert.rejects(run({ action: "resume" }, member), /Only the owner/);
+	for (const target of [
+		{ tab: privateTab, url },
+		{ tab: tab.active, url: `${url}different` },
+	]) {
+		await assert.rejects(run({ action: "upload", selector: "#file", path: "input", target }, shared), /page changed/);
+	}
 	await assert.rejects(run({ action: "share", mode: "private" }, member), /Only the owner/);
 	await assert.rejects(run({ action: "collaborate", enabled: true }, member), /Only the owner/);
 	await assert.rejects(run({ action: "desktop", origin: url }, member), /private browser/);

@@ -37,6 +37,9 @@ export const Browser = browserPlugin.remote("browser", {
 	state: {},
 	methods: {
 		/** Answers the `Reply` as JSON, and its state's frame beside it: bytes cross a link as they are, never as base64. */
-		run: method(obj({ conversation: ConversationKey, command: Command }), obj({ reply: str(), frame: opt(bytes()) })),
+		run: method(
+			obj({ conversation: ConversationKey, command: Command, view: opt(str({ max: 128 })) }),
+			obj({ reply: str(), frame: opt(bytes()) }),
+		),
 	},
 });

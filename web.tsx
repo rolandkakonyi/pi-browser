@@ -101,21 +101,25 @@ function Connected({ session, conversation }: { session: SessionId; conversation
 		);
 	}
 	const remote = browser.plain;
-	async function run(command: Command): Promise<Reply> {
-		const result = await overlap((ctx) => remote.run({ conversation, command }, ctx));
+	async function run(command: Command, view?: string): Promise<Reply> {
+		const result = await overlap((ctx) => remote.run({ conversation, command, view }, ctx));
 		if (result.kind === "failed") throw new Error(result.error);
 		const reply: Reply = JSON.parse(result.value.reply);
 		if (reply.state) reply.state.frame = result.value.frame as Uint8Array<ArrayBuffer> | undefined;
 		return reply;
 	}
-	async function send(annotations: Annotation[], message: string) {
+	async function send(annotations: Annotation[], message: string, view?: string) {
 		const channel = sender?.can.send;
 		if (!channel) throw new Error("You cannot send to this conversation.");
 		if (!Attacher || upload.kind !== "attach")
 			throw new Error(upload.kind === "none" ? upload.why : "File attachments are not available.");
 		// Recheck the session before sharing captured content. A share may have changed since capture.
-		if (!(await run({ action: "state" })).state) throw new Error("Browser access changed.");
+		async function recheck() {
+			if (!view || !(await run({ action: "state" }, view)).state) throw new Error("Browser access changed.");
+		}
+		await recheck();
 		const parts = await feedback(annotations, message, upload.attach);
+		await recheck();
 		const result = await submit.run((ctx) => channel.submit({ parts, whenBusy: "steer", requestId: uuidv7() }, ctx));
 		if (result.kind !== "done")
 			throw new Error(result.kind === "failed" ? result.error : "Sending feedback is already in progress.");

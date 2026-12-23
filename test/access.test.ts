@@ -12,7 +12,7 @@ import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { callerKey, makeWorkspace, SessionAccess, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { ids, owner, person, ROOT_CONVERSATION, testServer, thingsStore } from "@earendil-works/pi-roam/v1/testing";
-import { browserScope } from "../access.ts";
+import { browserScope, checkView } from "../access.ts";
 import { localServer } from "./plugin-root.ts";
 
 it("binds access to the owner's session and checks effective sharing on each call", async (t) => {
@@ -123,5 +123,12 @@ it("binds access to the owner's session and checks effective sharing on each cal
 	await assert.rejects(access(participant), denied);
 	assert.deepEqual(await access(participant, grant), { ...expected, grant, participant: true, noFiles: true });
 	assert.equal((await access(worker, grant)).noFiles, true);
-	assert.equal((await access(user, grant)).noFiles, false);
+	const shared = await access(user, grant);
+	assert.equal(shared.noFiles, false);
+	checkView(shared, "state");
+	checkView(shared, "type", grant.id);
+	for (const action of ["state", "upload", "type", "share"] as const) {
+		assert.throws(() => checkView(shared, action, project.workspace), denied);
+		assert.throws(() => checkView(expected, action, grant.id), denied);
+	}
 });

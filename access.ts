@@ -17,7 +17,14 @@ import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { callerKey, SessionAccess, type Things, WorkspaceKindOf } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import { messages } from "./messages.ts";
-import type { Grant, Scope } from "./protocol.ts";
+import type { Command, Grant, Scope } from "./protocol.ts";
+
+// Owner requests can outlive a change of profile in another pane. Only unbound
+// state polls discover the new profile. A feedback preflight is a bound poll.
+export function checkView(scope: Scope, action: Command["action"], view?: string) {
+	if (scope.agent || action === "install" || (action === "state" && view === undefined)) return;
+	if (view !== (scope.grant?.id ?? scope.project)) throw denied();
+}
 
 function denied() {
 	return forbidden("Browser requires an owner-only session with a local working folder.", {

@@ -284,6 +284,7 @@ class Project {
 			if (action !== "returnToPane" || state === "open" || state === "opening")
 				throw new Error("Quit desktop Chromium and return to the pane before continuing.");
 			this.desktop = undefined;
+			if (scope.locked) return {};
 			return this.run(scope, { action: "navigate", url: owner === conversation ? origin : "about:blank" });
 		}
 		if (action === "returnToPane") throw new Error("Already in the browser pane.");
@@ -364,6 +365,12 @@ class Project {
 		const tab = group.active;
 		if (!tab) throw new Error("Open a new browser tab first");
 		if (command.action === "diagnostics") return { result: tab.logs.read(command.panel) };
+		if (
+			(command.action === "upload" || command.action === "download") &&
+			!signal &&
+			(command.target?.tab !== tab.id || command.target.url !== tab.page.url())
+		)
+			throw new Error("The page changed. Confirm the file transfer again.");
 		if (command.action === "fit") {
 			tab.fitPane = true;
 			return {};
@@ -389,7 +396,8 @@ export class BrowserEngine {
 		const { session, project, grant } = scope;
 		if (!session || scope.agent || scope.participant) throw new Error("Only the owner can change browser sharing.");
 		if (command.mode === (grant?.mode ?? "private")) return {};
-		if (this.projects.get(project)?.signingIn) throw new Error("Return to the pane before sharing.");
+		if (command.mode !== "private" && this.projects.get(project)?.signingIn)
+			throw new Error("Return to the pane before sharing.");
 		if (command.mode === "private") this.grants.delete(session);
 		else this.grants.set(session, { id: randomUUID(), project, mode: command.mode });
 		if (grant) {
@@ -428,13 +436,19 @@ export class BrowserEngine {
 		checkGrant();
 		if (command.action === "share") return this.share(scope, command);
 		const sharing = {
+			view: grant?.id ?? scope.project,
 			mode: grant?.mode ?? ("private" as const),
 			owner: !participant && !scope.agent,
 			files: !noFiles,
 			locked,
 		};
 		if (locked) {
-			if (command.action === "state" && sharing.owner) return { sharing };
+			if (sharing.owner) {
+				const privateBrowser = this.projects.get(scope.project);
+				if (privateBrowser?.signingIn && (command.action === "state" || command.action === "returnToPane"))
+					return { ...(await privateBrowser.run(scope, command)), sharing };
+				if (command.action === "state") return { sharing };
+			}
 			throw new Error("Choose a shared browser first.");
 		}
 		if (participant && ["resume", "collaborate", "evaluate", "resize", "fit", "install"].includes(command.action))

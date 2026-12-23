@@ -445,11 +445,21 @@ it("uses the project path and selector for upload and download", async () => {
 	await page.user.type(page.screen.getByLabelText("Selector"), "#file");
 	await click("Transfer");
 	await page.screen.findByText("Done");
-	assert.deepEqual(commands.at(-1), { action: "upload", selector: "#file", path: "files/a.txt" });
+	assert.deepEqual(commands.at(-1), {
+		action: "upload",
+		target: { tab: "1", url },
+		selector: "#file",
+		path: "files/a.txt",
+	});
 	await page.user.selectOptions(page.screen.getByLabelText("Transfer direction"), "download");
 	await click("Transfer");
 	await page.screen.findByText("Done");
-	assert.deepEqual(commands.at(-1), { action: "download", selector: "#file", path: "files/a.txt" });
+	assert.deepEqual(commands.at(-1), {
+		action: "download",
+		target: { tab: "1", url },
+		selector: "#file",
+		path: "files/a.txt",
+	});
 });
 
 it("confirms desktop sign-in, hides the page until quit and requires a separate Resume", async () => {
@@ -482,7 +492,7 @@ it("shows only the sharing form before an owner opts into a shared session", asy
 		<BrowserPane
 			run={async (command) => {
 				if (command.action === "state")
-					return { sharing: { mode: "private", locked: true, owner: true, files: true } };
+					return { sharing: { view: "project", mode: "private", locked: true, owner: true, files: true } };
 				commands.push(command);
 				return {};
 			}}

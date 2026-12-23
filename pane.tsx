@@ -17,7 +17,7 @@ import { bounds, Screen } from "./screen.tsx";
 import { BrowserSharing } from "./sharing.tsx";
 import { type Action, activeUrl, type Run, useBrowser } from "./use-browser.ts";
 
-type BrowserProps = { run: Run; send: (annotations: Annotation[], message: string) => Promise<void> };
+type BrowserProps = { run: Run; send: (annotations: Annotation[], message: string, view?: string) => Promise<void> };
 type Note = { id: number; tab: string; annotation: Annotation };
 type Tool = "annotate" | "desktop" | "files" | "elements" | Panel;
 
@@ -300,7 +300,7 @@ function Responsive({ state, act }: { state: BrowserState; act: Action }) {
 	);
 }
 
-function Files({ act }: { act: Action }) {
+function Files({ act, state }: { act: Action; state: BrowserState }) {
 	const [direction, setDirection] = useState<"upload" | "download">("upload");
 	const [success, setSuccess] = useState(false);
 	return (
@@ -310,8 +310,14 @@ function Files({ act }: { act: Action }) {
 			onSubmit={(e) => {
 				e.preventDefault();
 				const data = new window.FormData(e.currentTarget);
-				act({ action: direction, selector: String(data.get("selector")), path: String(data.get("path")) }, () =>
-					setSuccess(true),
+				act(
+					{
+						action: direction,
+						target: { tab: state.active, url: activeUrl(state) ?? "" },
+						selector: String(data.get("selector")),
+						path: String(data.get("path")),
+					},
+					() => setSuccess(true),
 				);
 			}}
 		>
@@ -372,7 +378,12 @@ export function BrowserPane({ run, send }: BrowserProps) {
 	const browser = useBrowser(run);
 	// A sharing boundary must not carry over private notes, menu targets or form drafts.
 	return (
-		<Pane key={browser.sharing?.locked ? "locked" : browser.sharing?.mode} browser={browser} run={run} send={send} />
+		<Pane
+			key={browser.sharing?.locked ? "locked" : browser.sharing?.view}
+			browser={browser}
+			run={browser.run}
+			send={send}
+		/>
 	);
 }
 
@@ -467,6 +478,7 @@ function Pane({ browser, run, send }: BrowserProps & { browser: ReturnType<typeo
 			await send(
 				notes.map((n) => n.annotation),
 				message.trim(),
+				sharing?.view,
 			);
 			setNotes([]);
 			setMessage("");
@@ -574,7 +586,7 @@ function Pane({ browser, run, send }: BrowserProps & { browser: ReturnType<typeo
 					</div>
 					{searching && <FindBar key={`find-${active}`} act={act} close={closeFind} />}
 					{responsive && <Responsive key={size} state={state} act={act} />}
-					{tool === "files" && <Files act={act} />}
+					{tool === "files" && <Files key={JSON.stringify([active, activeUrl(state)])} act={act} state={state} />}
 					{tool === "desktop" && (
 						<ManualSignIn url={activeUrl(state)} act={act} close={() => open()} fail={setError} />
 					)}

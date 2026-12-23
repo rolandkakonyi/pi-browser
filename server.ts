@@ -4,7 +4,7 @@ import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
 import { callerOfPrincipal, givesTo, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { chromium } from "playwright";
-import { browserScope } from "./access.ts";
+import { browserScope, checkView } from "./access.ts";
 import { BROWSER_SWITCHES, Browser, BrowserToolsKind } from "./contract.ts";
 import { BrowserEngine } from "./engine.ts";
 import { Installer } from "./installer.ts";
@@ -45,7 +45,7 @@ export default defineFacet((host) => {
 		({ session }, _principal, _admitted, self) => {
 			const things = self.get(Things, {});
 			return {
-				run: async ({ conversation, command }, ctx) => {
+				run: async ({ conversation, command, view }, ctx) => {
 					const current = engine;
 					if (!current) throw invalid("args", "Browser is not ready");
 					const scope = await browserScope(
@@ -54,8 +54,9 @@ export default defineFacet((host) => {
 						conversation,
 						ctx,
 						current.grantFor(session),
-						command.action === "state" || command.action === "share",
+						["state", "share", "install", "returnToPane"].includes(command.action),
 					);
+					checkView(scope, command.action, view);
 					try {
 						if (command.action === "install") {
 							if (scope.agent || scope.participant) throw new Error("Only the owner can install Chromium.");

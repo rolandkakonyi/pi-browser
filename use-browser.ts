@@ -2,20 +2,22 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { clipboard } from "./clipboard.ts";
 import type { BrowserState, Command, Reply, Viewport } from "./protocol.ts";
 
-export type Run = (command: Command) => Promise<Reply>;
+export type Run = (command: Command, view?: string) => Promise<Reply>;
 export type Action = (command: Command, done?: (reply: Reply) => void, failed?: (error: unknown) => void) => void;
 
 export function activeUrl(state?: BrowserState) {
 	return state?.tabs.find((tab) => tab.id === state.active)?.url;
 }
 
-export function useBrowser(run: Run) {
+export function useBrowser(request: Run) {
 	const pane = useRef<HTMLDivElement>(null);
 	const [state, setState] = useState<BrowserState>();
 	const human = useRef(false);
 	// A clipboard permission prompt can outlive a tab, a navigation or even Resume.
 	const interaction = useRef(0);
 	const [sharing, setSharing] = useState<Reply["sharing"]>();
+	const view = sharing?.view;
+	const run = (command: Command) => request(command, view);
 	const [canInstall, setCanInstall] = useState(true);
 	const [installation, setInstallation] = useState<string>();
 	const [installing, setInstalling] = useState(false);
@@ -27,7 +29,7 @@ export function useBrowser(run: Run) {
 	const poll = useEffectEvent((since?: number) => {
 		const size = pendingSize.current;
 		pendingSize.current = undefined;
-		return run({ action: "state", since, pane: size });
+		return request({ action: "state", since, pane: size });
 	});
 	const wake = useRef<() => void>(undefined);
 	useEffect(() => {
@@ -115,11 +117,11 @@ export function useBrowser(run: Run) {
 
 	// Keep the initial down/up and subsequent typing in order across the takeover round trip.
 	const queue = useRef(Promise.resolve());
-	const pending = useRef<{ command: Command }>(undefined);
+	const pending = useRef<{ command: Command; view?: string }>(undefined);
 	const act: Action = (command, done, failed) => {
 		const moving = command.action === "mouse" && command.event === "move";
 		const mergeable = !done && !failed && (moving || command.action === "scroll");
-		if (mergeable && pending.current) {
+		if (mergeable && pending.current && pending.current.view === view) {
 			const last = pending.current.command;
 			if (moving && last.action === "mouse") {
 				pending.current.command = command;
@@ -139,7 +141,7 @@ export function useBrowser(run: Run) {
 			}
 		}
 		const sequence = moving ? interaction.current : ++interaction.current;
-		const entry = { command };
+		const entry = { command, view };
 		pending.current = mergeable ? entry : undefined;
 		queue.current = queue.current
 			.then(async () => {
@@ -167,6 +169,7 @@ export function useBrowser(run: Run) {
 	};
 	const clip = clipboard(act, setError, () => interaction.current);
 	return {
+		run,
 		pane,
 		pendingSize,
 		state,

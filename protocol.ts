@@ -2,7 +2,7 @@ import { bool, int, lit, num, obj, oneOf, opt, type Static, str, union } from "@
 
 const sharingMode = oneOf("private", "isolated");
 export type SharingMode = Static<typeof sharingMode>;
-export type Sharing = { mode: SharingMode; owner: boolean; files: boolean; locked?: boolean };
+export type Sharing = { view: string; mode: SharingMode; owner: boolean; files: boolean; locked?: boolean };
 export type Grant = { id: string; project: string; mode: Exclude<SharingMode, "private"> };
 export type Scope = {
 	project: string;
@@ -46,6 +46,7 @@ export type Panel = Static<typeof panel>;
 const url = str({ min: 1, max: 65536 });
 const tab = { tab: str({ min: 1, max: 128 }) };
 const file = { selector, path: str({ max: 4096 }) };
+const transferTarget = opt(obj({ ...tab, url }));
 const size = int({ min: 100, max: 4096 });
 export const parameters = {
 	new: { url: opt(url) },
@@ -101,8 +102,8 @@ export const Command = union([
 	obj({ action: lit("evaluate"), ...parameters.evaluate }),
 	obj({ action: lit("diagnostics"), ...parameters.diagnostics }),
 	obj({ action: lit("inspect"), ...parameters.inspect }),
-	obj({ action: lit("upload"), ...parameters.upload }),
-	obj({ action: lit("download"), ...parameters.download }),
+	obj({ action: lit("upload"), ...parameters.upload, target: transferTarget }),
+	obj({ action: lit("download"), ...parameters.download, target: transferTarget }),
 ]);
 export type Command = Static<typeof Command>;
 
