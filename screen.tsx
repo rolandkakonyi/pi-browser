@@ -10,6 +10,7 @@ import {
 	useState,
 } from "react";
 import type { clipboard } from "./clipboard.ts";
+import { FrameSurface } from "./frame-surface.tsx";
 import { type MenuTarget, PageMenu } from "./page-menu.tsx";
 import styles from "./pane.module.css";
 import type { Command, Point, Region, Viewport } from "./protocol.ts";
@@ -72,12 +73,6 @@ export function Screen({
 	children,
 }: ScreenProps) {
 	const input = useRef<HTMLDivElement>(null);
-	const image = useRef<HTMLImageElement>(null);
-	useLayoutEffect(() => {
-		const src = URL.createObjectURL(new Blob([frame], { type: "image/jpeg" }));
-		image.current!.src = src;
-		return () => URL.revokeObjectURL(src);
-	}, [frame]);
 	const popup = usePopup();
 	const [menu, setMenu] = useState<MenuTarget>();
 	const dismiss = useEffectEvent(() => {
@@ -301,7 +296,7 @@ export function Screen({
 						}
 					}}
 				>
-					<img ref={image} alt="Browser page" draggable={false} />
+					<FrameSurface frame={frame} />
 				</div>
 				{selection && <div className={styles.region} style={bounds(selection, viewport)} />}
 				{children}

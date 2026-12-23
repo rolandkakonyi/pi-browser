@@ -18,6 +18,7 @@
 ### Changed
 
 - Stream binary frames and refresh tab titles without blocking rendering.
+- Keep the previous frame visible during JPEG decoding on a full-resolution canvas, with an image fallback.
 - Combine queued wheel events and wait for new frames instead of pacing the pane with a timer. Experimental 2× capture is opt-in at server launch. Animated pages and higher resolutions can use more bandwidth.
 
 ### Fixed

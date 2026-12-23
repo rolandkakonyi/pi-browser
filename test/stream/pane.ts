@@ -11,6 +11,8 @@ import { chromium } from "playwright";
 import { localServer, pluginRoot } from "../plugin-root.ts";
 import { openSession, session } from "../session.ts";
 
+type Surface = HTMLCanvasElement | HTMLImageElement;
+
 // Draw one-device-pixel stripes beside the marker. Merely upscaling a 1×
 // JPEG cannot preserve the alternating pixels at 2×.
 const controls = `<title>Stream fixture</title><script>
@@ -82,12 +84,13 @@ it("measures sampled frames and key-to-pixel latency through the Pi pane", { tim
 			throw new Error(`Unexpected size ${await responsive.textContent()}`, { cause });
 		});
 	await responsive.click();
-	const image = page.getByAltText("Browser page");
+	const image = page.getByRole("img", { name: "Browser page" });
 	await page.waitForFunction((dpr) => {
-		const img = document.querySelector<HTMLImageElement>('img[alt="Browser page"]');
+		const img = document.querySelector<Surface>('canvas[aria-label="Browser page"], img[alt="Browser page"]');
+		if (img instanceof HTMLCanvasElement) return img.width === 800 * dpr && img.height === 600 * dpr;
 		return img?.complete && img.naturalWidth === 800 * dpr && img.naturalHeight === 600 * dpr;
 	}, scale);
-	const stripeContrast = await image.evaluate((img: HTMLImageElement, dpr) => {
+	const stripeContrast = await image.evaluate((img: Surface, dpr) => {
 		const ctx = document.createElement("canvas").getContext("2d")!;
 		ctx.drawImage(img, 224 * dpr, 16 * dpr, 32, 1, 0, 0, 32, 1);
 		const { data } = ctx.getImageData(0, 0, 32, 1);
@@ -104,7 +107,7 @@ it("measures sampled frames and key-to-pixel latency through the Pi pane", { tim
 	assert.equal(point.get("dpr"), String(scale));
 	await page.getByRole("button", { name: "Resume", exact: true }).waitFor();
 	await page.exposeFunction("press", () => page.keyboard.press("x"));
-	const stats = await image.evaluate(async (img: HTMLImageElement, dpr) => {
+	const stats = await image.evaluate(async (img: Surface, dpr) => {
 		const g = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
 		const sent: number[] = [],
 			latency: number[] = [];
@@ -122,12 +125,13 @@ it("measures sampled frames and key-to-pixel latency through the Pi pane", { tim
 			}
 			if (!img.isConnected) throw new Error("Pane disconnected");
 			// Chromium may temporarily report zero dimensions while switching blob URLs.
-			if (!img.complete && !img.naturalWidth) {
+			if (img instanceof HTMLImageElement && !img.complete && !img.naturalWidth) {
 				decoding++;
 				continue;
 			}
-			if (img.naturalWidth !== 800 * dpr || img.naturalHeight !== 600 * dpr)
-				throw new Error("Unexpected dimensions");
+			const width = img instanceof HTMLImageElement ? img.naturalWidth : img.width;
+			const height = img instanceof HTMLImageElement ? img.naturalHeight : img.height;
+			if (width !== 800 * dpr || height !== 600 * dpr) throw new Error("Unexpected dimensions");
 			g.drawImage(img, 0, 16 * dpr, 192 * dpr, 1, 0, 0, 192, 1);
 			const { data } = g.getImageData(0, 0, 192, 1);
 			let marker = 0;
@@ -140,7 +144,7 @@ it("measures sampled frames and key-to-pixel latency through the Pi pane", { tim
 			if (keys > sent.length || keys > latency.length + 1) throw new Error(`Unexpected key count ${keys}`);
 			if (keys > latency.length) latency.push(now - sent[keys - 1]);
 			if (elapsed >= 3200 && latency.length === 9)
-				return { fps: (changes * 1000) / elapsed, elapsed, changes, decoding, latency };
+				return { renderer: img.localName, fps: (changes * 1000) / elapsed, elapsed, changes, decoding, latency };
 		}
 	}, scale);
 	await page.keyboard.press("Enter");
