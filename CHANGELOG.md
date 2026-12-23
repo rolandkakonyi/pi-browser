@@ -4,6 +4,7 @@
 
 ### Added
 
+- Opt into one trusted local MV3 action for the owner, with a private interactive popup and mandatory project-wide pause.
 - Browse one owner-approved SSH loopback service in a temporary local Chromium profile.
 - Explicitly share project sign-ins with a session without exposing existing private tabs.
 - Ordered participant input, recent activity and owner-controlled viewport sizing in shared sessions.

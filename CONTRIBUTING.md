@@ -45,6 +45,25 @@ This launches a disposable Pi Roam server and sandboxed Chromium for the host an
 
 For a comparison, use the same test files, dependencies and machine for both plugin revisions. Run one fresh process per trial, warm up each revision once and alternate baseline and candidate at least five more times. Compare only matching output hashes and execution contexts.
 
+### Private action contract
+
+`PI_BROWSER_ACTION` names a flat directory of regular local files, no links or subdirectories. Use ASCII letters and digits, hyphens and underscores in file stems, starting with a letter or digit. Extensions: `.html`, `.js`, `.css`, `.png`, `.json`. Minimal example `manifest.json`:
+
+```json
+{
+  "manifest_version": 3,
+  "name": "Reviewed local action",
+  "version": "1.0",
+  "permissions": ["activeTab", "scripting"],
+  "action": { "default_popup": "popup.html" }
+}
+```
+
+- `scripting` is optional. Only `description` and `action.default_title` may be added. No host permissions, background workers, content scripts, optional permissions or custom security policy. The popup must be a local HTML file in this directory. Use local script files, not inline JavaScript. The plugin applies a restrictive extension-page CSP. Invalid configurations leave actions disabled or fail on opening.
+- Use `chrome.tabs.query({ active: true, currentWindow: true })` once in the popup and retain the returned tab ID, **not** `lastFocusedWindow`. Do not change other tabs, navigate the popup or run side effects on load. The plugin checks Chromium's native popup view, window, index and granted URL before forwarding input, not the extension's subsequent choices. Routing checks happen after extension code starts. Only trusted code is supported.
+- When configured, each pane-created tab in the project profile gets its own Chromium window. Site-created tabs and windows follow Chromium's rules; ambiguous targets aren't supported. One popup per project streams to the opening pane. Popup frames and dismissal wake the same state request as page frames. Clicks use the popup’s CSS dimensions even with 2× capture. The pane forwards clicks, simple typing and navigation keys, not IME, clipboard shortcuts or native menus.
+- Escape, outside clicks, tab changes, page navigation, Resume and viewer loss dismiss the popup. Unwatched streams expire after three seconds. Each invocation uses a fresh unpacked path, not a stable extension ID. The plugin uninstalls on dismissal and closes the context if unload is uncertain. Startup checks for unexpected unpacked extensions before exposing tabs.
+
 ## Publish a release
 
 Keep `package.json`, `package-lock.json`, `plugin.json` and the changelog on the same version. Run the checks above and inspect `npm pack --dry-run --ignore-scripts`. Publish a GitHub Release tagged `v<version>` from a commit on `main`. Mark a prerelease version such as `v1.2.0-rc.1` as a GitHub prerelease. Stable releases publish to npm’s `latest` tag; prereleases use `next`. Drafts and tag pushes alone do not publish.

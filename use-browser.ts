@@ -27,10 +27,11 @@ export function useBrowser(request: Run) {
 	// Piggyback the latest measurement on the next poll. Layout isn't a user action:
 	// it must neither take over from the agent nor extend the idle timeout.
 	const pendingSize = useRef<Viewport | undefined>(undefined);
-	const poll = useEffectEvent((since?: number) => {
+	const popupId = useRef<string | undefined>(undefined);
+	const poll = useEffectEvent((since?: number, popupSince?: number) => {
 		const size = pendingSize.current;
 		pendingSize.current = undefined;
-		return request({ action: "state", since, pane: size });
+		return request({ action: "state", since, popupId: popupId.current, popupSince, pane: size });
 	});
 	useEffect(() => {
 		let closed = false;
@@ -42,7 +43,7 @@ export function useBrowser(request: Run) {
 			let interval = 250;
 			if (!document.hidden && pane.current?.checkVisibility?.() !== false) {
 				try {
-					const reply = await poll(previous?.revision);
+					const reply = await poll(previous?.revision, previous?.popup?.revision);
 					if (closed) return;
 					setConnectionError("");
 					setInstallation(reply.installation);
@@ -50,6 +51,7 @@ export function useBrowser(request: Run) {
 					setRemote(reply.remote);
 					setCanInstall(reply.canInstall !== false);
 					let next = reply.state;
+					if (previous?.popup?.id === popupId.current && !next?.popup) popupId.current = undefined;
 					if (
 						previous &&
 						(previous.active !== next?.active ||
@@ -62,6 +64,13 @@ export function useBrowser(request: Run) {
 						// The server waits when the revision hasn't changed. Request the
 						// next frame immediately, even when the last one was a timeout.
 						interval = 0;
+						if (
+							next.popup &&
+							!next.popup.jpeg &&
+							previous?.popup?.id === next.popup.id &&
+							next.popup.revision === previous.popup.revision
+						)
+							next.popup.jpeg = previous.popup.jpeg;
 						if (
 							next.frame === undefined &&
 							next.active === previous?.active &&
@@ -143,6 +152,7 @@ export function useBrowser(request: Run) {
 					command.action === "takeover" ||
 					(command.action !== "resume" &&
 						command.action !== "collaborate" &&
+						!("popup" in command) &&
 						!state?.collaborative &&
 						!human.current)
 				) {
@@ -151,6 +161,7 @@ export function useBrowser(request: Run) {
 				}
 				if (command.action === "takeover") return;
 				const reply = await run(command);
+				if (command.action === "openPopup") popupId.current = reply.popupId;
 				if (command.action === "resume") human.current = false;
 				if ((command.action === "context" || command.action === "link") && sequence !== interaction.current) return;
 				done?.(reply);

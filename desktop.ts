@@ -24,6 +24,7 @@ export class Desktop {
 				"--no-first-run",
 				"--no-default-browser-check",
 				"--disable-background-mode",
+				"--disable-extensions",
 				"--disable-background-networking",
 				// Use the same cookie store as Playwright's persistent Chromium profile.
 				"--password-store=basic",

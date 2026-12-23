@@ -8,6 +8,7 @@ import { BACKGROUND_CONTEXT as context, SIGN_IN_STORAGE } from "@earendil-works/
 import { person, TEST_MODEL_PROVIDER, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { chromium, type Page } from "playwright";
 import { localServer, pluginRoot } from "./plugin-root.ts";
+import { actionFixture } from "./popup/action.ts";
 import { openSession, session, tokenFor } from "./session.ts";
 
 async function ask(page: Page, message: string, reply: string) {
@@ -365,6 +366,111 @@ document.addEventListener("selectionchange", report);
 		await touch("touchEnd");
 		await until("panned", async () => (await screen.boundingBox())!.x > zoomed.x);
 		assert.deepEqual(reports.at(-1), { y: scrolled, selected: "", clicks: 1 });
+		assert.deepEqual(server.errors, []);
+		assert.deepEqual(server.pageErrors, []);
+	} finally {
+		await server.close(context);
+	}
+});
+
+it("streams a private extension popup to only its owner conversation", async (t) => {
+	const site = createServer((_request, response) => {
+		response.setHeader("Content-Type", "text/html");
+		response.end(`<!doctype html><title>Initial</title>
+			<style>body{background:#e8f3f5;color:#15454d;padding:32px;font:18px system-ui}h1{font-size:28px}</style>
+			<h1>Local fixture</h1><p>Two conversations, same URL.</p>`);
+	});
+	site.listen(0, "127.0.0.1");
+	await once(site, "listening");
+	t.after(() => site[Symbol.asyncDispose]());
+	const address = site.address();
+	assert(address && typeof address !== "string");
+	const url = `http://127.0.0.1:${address.port}/`;
+	const { root, fixture } = await actionFixture(t);
+	const previous = process.env.PI_BROWSER_ACTION;
+	process.env.PI_BROWSER_ACTION = fixture;
+	t.after(() => {
+		if (previous === undefined) delete process.env.PI_BROWSER_ACTION;
+		else process.env.PI_BROWSER_ACTION = previous;
+	});
+	const server = await testServer({ ...localServer, plugins: [root, TEST_MODEL_PROVIDER], idleMs: 60_000 }, context);
+	try {
+		await using browser = await chromium.launch({ channel: "chromium", chromiumSandbox: true });
+		const first = await session(server, url, ["~side", "rolandkakonyi.browser.pane"], true);
+		const a = await openSession(server, browser, first.token, first.path, scale);
+		const b = await openSession(server, browser, first.token, first.second!.path, scale);
+		for (const page of [a, b]) {
+			const bar = page.getByRole("textbox", { name: "Address" });
+			await bar.fill(url);
+			await bar.press("Enter");
+			await page.getByRole("button", { name: "Initial", exact: true }).waitFor();
+		}
+		const resume = (page: Page) => page.getByRole("button", { name: "Resume", exact: true });
+		await resume(a).click();
+		await b.getByRole("button", { name: "Take over" }).waitFor();
+		await a.getByLabel("Pi control").selectOption("together");
+		const open = (page: Page) => page.getByRole("button", { name: "Action", exact: true });
+		const popup = (page: Page) => page.getByAltText("Popup probe", { exact: true });
+		const confirm = async (page: Page) => {
+			await open(page).click();
+			await page.getByRole("button", { name: "Pause Pi and open action" }).click();
+		};
+		await open(a).click();
+		await a.getByText(/see and manage other project tabs/).waitFor();
+		await a.getByRole("button", { name: "Cancel", exact: true }).click();
+		assert.equal(await popup(a).count(), 0);
+		await confirm(a);
+		await popup(a).waitFor();
+		await resume(b).waitFor();
+		assert.equal(await popup(b).count(), 0);
+		await a.keyboard.press("Escape");
+		await popup(a).waitFor({ state: "detached" });
+		await resume(a).waitFor();
+		await confirm(a);
+		await popup(a).waitFor();
+		await a.getByRole("textbox", { name: "Address" }).click();
+		await popup(a).waitFor({ state: "detached" });
+		for (const [page, other, note] of [
+			[a, b, "Alpha"],
+			[b, a, "Beta"],
+		] as const) {
+			await confirm(page);
+			const image = popup(page);
+			await image.waitFor();
+			assert.equal(await popup(other).count(), 0);
+			const before = await image.getAttribute("src");
+			await image.click({ position: { x: 80, y: 65 } });
+			await page.keyboard.type(note);
+			await page.waitForFunction(
+				({ initial, scale }) => {
+					const img = document.querySelector<HTMLImageElement>('img[alt="Popup probe"]');
+					return img?.complete && img.width === 336 && img.naturalWidth === 336 * scale && img.src !== initial;
+				},
+				{ initial: before, scale },
+			);
+			await image.click({ position: { x: 100, y: 160 } });
+			await image.waitFor({ state: "detached" });
+			await page.getByRole("button", { name: `${note} One`, exact: true }).waitFor();
+			await other.getByRole("button", { name: page === a ? "Initial" : "Alpha One", exact: true }).waitFor();
+			assert.equal(await page.getByRole("alert").count(), 0);
+		}
+		await resume(b).click();
+		await a.getByRole("button", { name: "Pause Pi" }).waitFor();
+		await confirm(a);
+		await popup(a).waitFor();
+		const guest = await person(server, { name: "Guest", in: [first.workspace], role: "participant" }, context);
+		await open(a).waitFor({ state: "detached" });
+		assert.equal(await popup(a).count(), 0);
+		await a.getByRole("button", { name: "Browser sharing" }).click();
+		await a.getByRole("radio", { name: "Shared, isolated" }).check();
+		await a.getByRole("button", { name: "Apply sharing" }).click();
+		await a.getByRole("textbox", { name: "Address" }).waitFor();
+		const participant = await openSession(server, browser, await tokenFor(server, guest), first.path, scale);
+		await participant.getByRole("textbox", { name: "Address" }).waitFor();
+		for (const page of [a, b, participant]) {
+			assert.equal(await open(page).count(), 0);
+			assert.equal(await popup(page).count(), 0);
+		}
 		assert.deepEqual(server.errors, []);
 		assert.deepEqual(server.pageErrors, []);
 	} finally {

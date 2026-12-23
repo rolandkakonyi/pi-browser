@@ -60,6 +60,16 @@ The pane keeps the last complete frame visible while it decodes the next one. If
 
 Set `PI_BROWSER_DEVICE_SCALE=2` when starting the Pi server to opt into 2× capture. This changes the device pixel ratio seen by sites in **all** new background browser profiles on that instance, including shared and SSH browsers. It does not change the CSS viewport, input coordinates or agent screenshot dimensions. More pixels can cost bandwidth and reduce frame rate. Leave it unset for 1×. There is no live profile switch.
 
+### Use a trusted extension action
+
+Actions are off by default. To enable **one** reviewed, unpacked Chromium action for the server owner, set `PI_BROWSER_ACTION` to its absolute directory in the Pi Roam server environment and restart Pi Roam. Keep that directory outside working folders, writable only by trusted administrators. The server snapshots the files at startup. Restart after changes or unset the variable and restart to disable it. The pane and Pi tools cannot install extensions or choose a path.
+
+1. In an owner-only session on **This device**, open an HTTP(S) page. Stop browser sharing in **every session in this project** first.
+2. Select **Action** beside the address. Check the name, version and site before choosing **Pause Pi and open action**. This always pauses Pi across the project, even in collaborative mode.
+3. Click or type simple text in the popup. Escape or click outside to dismiss. Check the page before **Resume**. Changes made to the page or account can outlive dismissal and may be visible to Pi.
+
+**Trust the code, not just its permissions.** The action can access the signed-in page, enumerate and manage tabs across project conversations and transmit information. Separate Chromium windows help route the action; they are not a security boundary. Do not use unreviewed extensions. See [supported files and tab routing](CONTRIBUTING.md#private-action-contract). This is not a Web Store installer, general extension manager or desktop toolbar.
+
 ### Test a responsive layout
 
 Drag the divider to change the page's actual viewport. Click the dimensions for mobile, tablet, desktop, custom sizes or rotation. A fixed viewport scales to fit the pane. Choose **Fit pane** to return to automatic sizing. Resizing pauses while you annotate.

@@ -90,8 +90,19 @@ export const parameters = {
 	download: file,
 } as const;
 
+const popup = { popup: str({ min: 1, max: 128 }) };
 export const Command = union([
-	obj({ action: lit("state"), since: opt(int()), pane: opt(obj(parameters.resize)) }),
+	obj({
+		action: lit("state"),
+		since: opt(int()),
+		popupId: opt(popup.popup),
+		popupSince: opt(int()),
+		pane: opt(obj(parameters.resize)),
+	}),
+	obj({ action: lit("openPopup"), ...tab, url, confirmAction: str({ min: 1, max: 128 }) }),
+	obj({ action: lit("dismissPopup"), ...popup }),
+	obj({ action: lit("popupClick"), ...popup, ...position }),
+	obj({ action: lit("popupKey"), ...popup, key: str({ min: 1, max: 16 }) }),
 	obj({ action: oneOf("install", "takeover", "resume", "fit", "returnToPane") }),
 	obj({ action: lit("share"), mode: sharingMode, confirmSignIns: opt(bool()) }),
 	obj({ action: lit("collaborate"), enabled: bool() }),
@@ -133,7 +144,11 @@ export function siteOrigin(url?: string) {
 }
 
 export type DesktopState = "opening" | "open" | "closed" | "failed";
+export type PopupCommand = Extract<Command, { action: "openPopup" } | { popup: string }>;
+export type PopupFrame = Viewport & { id: string; revision: number; jpeg?: string };
 export type BrowserState = {
+	toolbar?: { id: string; name: string; version: string };
+	popup?: PopupFrame;
 	desktop?: DesktopState;
 	remote?: { origin: string; id: string };
 	lastInputBy?: string;
@@ -149,6 +164,7 @@ export type BrowserState = {
 	frame?: Uint8Array<ArrayBuffer>;
 };
 export type Reply = {
+	popupId?: string;
 	sharing?: Sharing;
 	state?: BrowserState;
 	remote?: { machine: string; name: string; paused?: boolean };
