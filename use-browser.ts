@@ -1,6 +1,7 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { clipboard } from "./clipboard.ts";
 import type { BrowserState, Command, Reply, Viewport } from "./protocol.ts";
+import { supportsVideo, VideoViewer } from "./video-viewer.tsx";
 
 export type Run = (command: Command, view?: string) => Promise<Reply>;
 export type Action = (command: Command, done?: (reply: Reply) => void, failed?: (error: unknown) => void) => void;
@@ -27,22 +28,62 @@ export function useBrowser(request: Run) {
 	// Piggyback the latest measurement on the next poll. Layout isn't a user action:
 	// it must neither take over from the agent nor extend the idle timeout.
 	const pendingSize = useRef<Viewport | undefined>(undefined);
-	const poll = useEffectEvent((since?: number) => {
+	const player = useRef<VideoViewer | undefined>(undefined);
+	const [video, setVideo] = useState<VideoViewer>();
+	const [videoMode, setVideoMode] = useState<Reply["videoMode"]>();
+	const [videoFailed, setVideoFailed] = useState(false);
+	const [connecting, setConnecting] = useState(false);
+	const opening = useRef<AbortController | undefined>(undefined);
+	const stopVideo = useCallback(() => {
+		opening.current?.abort();
+		player.current?.close();
+		player.current = undefined;
+		setVideo(undefined);
+	}, []);
+	async function toggleVideo() {
+		if (player.current) {
+			stopVideo();
+			return;
+		}
+		if (connecting || !state?.active) return;
+		const pending = new AbortController();
+		opening.current = pending;
+		setConnecting(true);
+		setVideoFailed(false);
+		try {
+			const { video: ticket } = await run({ action: "video", tab: state.active });
+			if (!ticket || pending.signal.aborted) return;
+			player.current = new VideoViewer(ticket, () => {
+				stopVideo();
+				setVideoFailed(true);
+			});
+		} catch {
+			setError("Video unavailable. Using JPEG.");
+		} finally {
+			opening.current = undefined;
+			setConnecting(false);
+		}
+	}
+
+	const poll = useEffectEvent((since?: number, viewer?: VideoViewer) => {
 		const size = pendingSize.current;
 		pendingSize.current = undefined;
-		return request({ action: "state", since, pane: size });
+		return request({ action: "state", since: viewer ? undefined : since, pane: size, video: viewer?.feedback() });
 	});
 	useEffect(() => {
 		let closed = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let previous: BrowserState | undefined;
+		let streaming = false;
 		// Only one frame in flight. A hidden tab should neither stream nor keep the browser alive.
 		async function tick() {
 			timer = undefined;
 			let interval = 250;
 			if (!document.hidden && pane.current?.checkVisibility?.() !== false) {
 				try {
-					const reply = await poll(previous?.revision);
+					const viewer = player.current;
+					const reply = await poll(streaming ? undefined : previous?.revision, viewer);
+					streaming = reply.videoMode === "active";
 					if (closed) return;
 					setConnectionError("");
 					setInstallation(reply.installation);
@@ -50,6 +91,14 @@ export function useBrowser(request: Run) {
 					setRemote(reply.remote);
 					setCanInstall(reply.canInstall !== false);
 					let next = reply.state;
+					setVideoMode(supportsVideo() ? reply.videoMode : undefined);
+					if (previous && previous.active !== next?.active) opening.current?.abort();
+					if (viewer && viewer === player.current) {
+						if (reply.videoMode === "active" && next?.active === viewer.ticket.tab) {
+							viewer.check(next.revision);
+							if (player.current === viewer) setVideo(viewer);
+						} else stopVideo();
+					}
 					if (
 						previous &&
 						(previous.active !== next?.active ||
@@ -61,7 +110,7 @@ export function useBrowser(request: Run) {
 					if (next?.active) {
 						// The server waits when the revision hasn't changed. Request the
 						// next frame immediately, even when the last one was a timeout.
-						interval = 0;
+						interval = viewer && viewer === player.current ? 150 : 0;
 						if (
 							next.frame === undefined &&
 							next.active === previous?.active &&
@@ -76,12 +125,16 @@ export function useBrowser(request: Run) {
 					interval = 1500;
 					interaction.current++;
 					previous = undefined;
+					stopVideo();
 					setState(undefined);
 					setSharing(undefined);
 					setRemote(undefined);
 					setInstallation(undefined);
 					setConnectionError(String(reason));
 				}
+			} else if (player.current) {
+				stopVideo();
+				previous = undefined;
 			}
 			timer = setTimeout(tick, interval);
 		}
@@ -89,10 +142,13 @@ export function useBrowser(request: Run) {
 		timer = setTimeout(tick, 0);
 		return () => {
 			closed = true;
+			opening.current?.abort();
+			player.current?.close();
+			player.current = undefined;
 			interaction.current++;
 			clearTimeout(timer);
 		};
-	}, []);
+	}, [stopVideo]);
 
 	async function install() {
 		setInstalling(true);
@@ -175,5 +231,10 @@ export function useBrowser(request: Run) {
 		error,
 		setError,
 		connectionError,
+		video,
+		videoMode,
+		videoFailed,
+		connecting,
+		toggleVideo,
 	};
 }

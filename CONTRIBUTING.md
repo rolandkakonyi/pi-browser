@@ -45,6 +45,18 @@ This launches a disposable Pi Roam server and sandboxed Chromium for the host an
 
 For a comparison, use the same test files, dependencies and machine for both plugin revisions. Run one fresh process per trial, warm up each revision once and alternate baseline and candidate at least five more times. Compare only matching output hashes and execution contexts.
 
+### Test the optional video connection
+
+With a trusted moq-relay 0.22.4 binary available, run the two loopback tests separately:
+
+```sh
+export PI_BROWSER_MOQ_RELAY=/absolute/path/to/moq-relay
+node --test test/moq/relay-auth.ts
+node --import @earendil-works/pi-roam/v1/testing/register --test test/moq/pane.ts
+```
+
+These use temporary ports, generated certificates, one-use relay grants and synthetic pages. The pane test needs an H.264-capable Playwright Chromium with WebTransport. It checks decoded colors after mouse and keyboard input, manual and failure fallback to JPEG, and tab switching. The regular suites need no relay.
+
 ## Publish a release
 
 Keep `package.json`, `package-lock.json`, `plugin.json` and the changelog on the same version. Run the checks above and inspect `npm pack --dry-run --ignore-scripts`. Publish a GitHub Release tagged `v<version>` from a commit on `main`. Mark a prerelease version such as `v1.2.0-rc.1` as a GitHub prerelease. Stable releases publish to npm’s `latest` tag; prereleases use `next`. Drafts and tag pushes alone do not publish.

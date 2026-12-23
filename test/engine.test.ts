@@ -78,6 +78,9 @@ test("unchanged frames wait for new pixels, takeover or a bounded metadata refre
 	const wait = (revision: number) => engine.waitForChange(scope, revision);
 	assert.equal(wait(initial.revision - 1), undefined);
 	assert.equal(engine.waitForChange({ ...scope, conversation: "other" }, initial.revision), undefined);
+	// Freeze only the deadline: a slow renderer must not let the 200 ms
+	// fallback satisfy the assertion about a pixel-driven wake.
+	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const viewers = [wait(initial.revision), wait(initial.revision)];
 	assert.ok(viewers.every(Boolean));
 	await evaluate("document.body.style.background = 'teal'");
@@ -86,7 +89,6 @@ test("unchanged frames wait for new pixels, takeover or a bounded metadata refre
 	assert.ok(changed.frame);
 	assert.ok(changed.revision > initial.revision);
 
-	t.mock.timers.enable({ apis: ["setTimeout"] });
 	let refreshed = false;
 	const quiet = wait(changed.revision)!.then(() => {
 		refreshed = true;
@@ -351,6 +353,30 @@ test("project authentication persists, tabs are conversation-scoped and other pr
 	await run({ action: "navigate", url }, different);
 	assert.equal((await run({ action: "evaluate", script: "document.cookie" }, different)).result, "");
 	await assert.rejects(run({ action: "navigate", url: "file:///etc/hosts" }), /HTTP/);
+});
+
+test("a private video source expires on a tab switch or grant change", async (t) => {
+	const { engine, folder, state, human, run } = await fixture(t);
+	const { active } = await until(state, (s) => !!s.frame);
+	const owner = { project: "project", conversation: "main", agent: false, folder, session: "test" };
+	assert.ok(engine.videoTab(owner, active));
+	for (const change of [
+		{ agent: true },
+		{ participant: true },
+		{ locked: true },
+		{ conversation: "other" },
+		{ project: "other" },
+	]) {
+		assert.equal(engine.videoTab({ ...owner, ...change }, active), undefined);
+	}
+	await assert.rejects(run({ action: "video", tab: active }), /reserved/);
+	await human({ action: "new" });
+	assert.equal(engine.videoTab(owner, active), undefined);
+	await human({ action: "switch", tab: active });
+	assert.ok(engine.videoTab(owner, active));
+	await run({ action: "share", mode: "isolated" }, owner);
+	assert.equal(engine.videoTab(owner, active), undefined);
+	assert.equal(engine.videoTab({ ...owner, grant: engine.grantFor("test") }, active), undefined);
 });
 
 test("isolated sharing starts fresh, restricts participants and revokes their access", async (t) => {

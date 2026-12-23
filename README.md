@@ -58,6 +58,20 @@ The pane requests the latest JPEG one at a time. If nothing changed, the server 
 
 For a disposable Pi server, set `PI_BROWSER_DEVICE_SCALE=2` at launch to try 2× capture. This changes the device pixel ratio seen by sites in **all** new background browser profiles on that instance, including shared and SSH browsers. It does not change the CSS viewport, input coordinates or agent screenshot dimensions. More pixels can cost bandwidth and reduce frame rate. Leave it unset for 1×. There is no live profile switch.
 
+### Remote video
+
+When the pane and the Pi server are on different machines, the owner can choose **Video** for an adaptive H.264 stream over WebTransport (MoQ transport draft 22). Only the page pixels travel over UDP. The pane still uses Pi for access, navigation, input, takeover, annotations and diagnostics. **Video on** switches back to JPEG. Closing the pane, switching tabs or losing video also ends the stream.
+
+This is optional and off by default. On the Pi server, provision a trusted [moq-relay 0.22.4](https://github.com/moq-dev/moq/releases) binary for your OS and set all three variables before starting Pi:
+
+- `PI_BROWSER_MOQ_RELAY`: absolute path to the executable, not a URL.
+- `PI_BROWSER_MOQ_ADDRESS`: one local IPv4 address reachable directly from the viewer, preferably on a trusted private network. Use `127.0.0.1` for a same-machine test. Wildcard binds are rejected.
+- `PI_BROWSER_MOQ_PORT`: unused UDP port from 1024 through 65535 on that address.
+
+Do not start a relay yourself. Choosing Video launches a temporary relay and a separate sandboxed Chromium encoder on that server. Both ends pin the generated certificate. A reverse proxy or Pi’s HTTPS tunnel alone does not provide UDP reachability. If the viewer lacks WebTransport or WebCodecs, keep using JPEG.
+
+One private owner pane per server can stream video at a time. Shared sessions and SSH browsers use JPEG. The encoder converts the existing JPEG capture to video; it needs extra CPU or GPU resources and may soften text. It prefers hardware encoding where available. Keep the capture at or below 1920 × 1080 pixels, including the device scale. The bitrate target starts at 2.5 Mbps and adapts between 0.5 and 6 Mbps based on changes in delivery delay; this is not a hard bandwidth cap.
+
 ### Test a responsive layout
 
 Drag the divider to change the page's actual viewport. Click the dimensions for mobile, tablet, desktop, custom sizes or rotation. A fixed viewport scales to fit the pane. Choose **Fit pane** to return to automatic sizing. Resizing pauses while you annotate.

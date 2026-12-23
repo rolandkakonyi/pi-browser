@@ -15,12 +15,14 @@ import { type ConversationKey, switchesValue } from "@earendil-works/pi-roam/v1/
 import {
 	callerOfPrincipal,
 	givesTo,
+	Http,
 	RemoteExecutionEnv,
 	ServerRuntime,
 	Things,
 } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections, reachMachine } from "@earendil-works/pi-roam/v1/server/environments";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
+import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { chromium } from "playwright";
 import { browserScope, checkView } from "./access.ts";
 import { BROWSER_SWITCHES, Browser, BrowserToolsKind } from "./contract.ts";
@@ -31,6 +33,8 @@ import { browserPlugin } from "./plugin.ts";
 import type { Reply, Scope } from "./protocol.ts";
 import { sameLocation } from "./remote-browser.ts";
 import type { RemoteHost } from "./remote-proxy.ts";
+import { relayConfig } from "./video-relay.ts";
+import { VideoServer, videoPath } from "./video-server.ts";
 
 const switches = browserPlugin.thingValue(BrowserToolsKind, "switches", switchesValue(BROWSER_SWITCHES));
 const present = allow({});
@@ -46,6 +50,16 @@ export default defineFacet((host) => {
 	serveToolSwitches(host, BrowserToolsKind, BROWSER_SWITCHES, switches);
 	// The engine belongs to this facet, not the page's transient remote hold.
 	const installer = new Installer();
+	const relay = relayConfig();
+	const video = relay && new VideoServer(relay);
+	if (video)
+		contribute(host, browserPlugin.id("video"), (self) =>
+			self.contribute(Http, {
+				csp: { "frame-src": ["'self'"] },
+				routes: { [`GET ${videoPath}/:id`]: video.frame },
+			}),
+		);
+	let videoAccess: (session: SessionId, conversation: ConversationKey, principal: PiRoamPrincipal) => Promise<Scope>;
 	const inputs = new Map<string, Promise<void>>();
 	let engine: BrowserEngine | undefined;
 	let reach: (
@@ -59,6 +73,12 @@ export default defineFacet((host) => {
 		const runtime = self.registry(ServerRuntime);
 		const things = self.get(Things, {});
 		const connections = self.registry(MachineConnections);
+		videoAccess = (session, conversation, principal) =>
+			runtime.value.host.root(
+				(root) => browserScope(things, session, conversation, root, engine?.grantFor(session)),
+				BACKGROUND_CONTEXT,
+				{ principal },
+			);
 		reach = (session, conversation, scope, principal, ctx) => {
 			async function resolve(context: Ctx<PiRoamPrincipal>) {
 				if (!scope.machine) throw new Error("No SSH machine selected.");
@@ -84,6 +104,7 @@ export default defineFacet((host) => {
 				return engine;
 			},
 			async (opened) => {
+				video?.close();
 				installer.stop();
 				await opened.close();
 			},
@@ -110,6 +131,7 @@ export default defineFacet((host) => {
 						let scope = await resolve();
 						if (
 							command.action === "state" &&
+							!command.video &&
 							command.since !== undefined &&
 							!command.pane &&
 							view === undefined
@@ -136,11 +158,35 @@ export default defineFacet((host) => {
 									canInstall: !scope.participant,
 								});
 							const principal = ctx.principal;
+							if (command.action === "video") {
+								if (
+									!video ||
+									principal?.kind !== "person" ||
+									!principal.signIn ||
+									scope.machine ||
+									scope.participant ||
+									scope.grant
+								)
+									throw new Error("Video requires a private owner pane.");
+								const signIn = principal.signIn;
+								const signIns = await ctx.get(SignIns, {});
+								const ticket = await video.open(
+									current,
+									scope,
+									command.tab,
+									signIn,
+									async (path) => (await signIns.urlToken({ signIn, path }, ctx)).url,
+									() => videoAccess(session, conversation, principal),
+								);
+								return answer({ video: ticket });
+							}
 							const remote =
 								command.action === "connect"
 									? () => reach(session, conversation, scope, principal)
 									: () => reach(session, conversation, scope, principal, ctx);
 							const reply = await current.run(scope, command, remote, scope.machine ? view : undefined);
+							if (command.action === "state" && view === undefined)
+								video?.state(current, scope, reply, command.video);
 							// View-bound feedback preflights check access, not a second frame stream.
 							if (view !== undefined && reply.state) reply.state.frame = undefined;
 							return answer(reply);

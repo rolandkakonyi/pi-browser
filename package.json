@@ -45,11 +45,14 @@
 		"test:e2e": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 test/e2e.ts"
 	},
 	"dependencies": {
+		"@moq/net": "0.22.2",
+		"esbuild": "0.28.2",
 		"playwright": "1.66.1"
 	},
 	"license": "MIT",
 	"chord": {
 		"external": [
+			"esbuild",
 			"playwright"
 		]
 	}

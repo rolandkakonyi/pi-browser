@@ -91,7 +91,13 @@ export const parameters = {
 } as const;
 
 export const Command = union([
-	obj({ action: lit("state"), since: opt(int()), pane: opt(obj(parameters.resize)) }),
+	obj({
+		action: lit("state"),
+		since: opt(int()),
+		pane: opt(obj(parameters.resize)),
+		video: opt(obj({ id: str({ min: 1, max: 64 }), playing: bool(), lag: opt(int({ min: 0, max: 60000 })) })),
+	}),
+	obj({ action: lit("video"), ...tab }),
 	obj({ action: oneOf("install", "takeover", "resume", "fit", "returnToPane") }),
 	obj({ action: lit("share"), mode: sharingMode, confirmSignIns: opt(bool()) }),
 	obj({ action: lit("collaborate"), enabled: bool() }),
@@ -148,7 +154,10 @@ export type BrowserState = {
 	/** JPEG bytes, sent separately from the JSON reply. */
 	frame?: Uint8Array<ArrayBuffer>;
 };
+export type VideoTicket = { id: string; tab: string; url: string };
 export type Reply = {
+	video?: VideoTicket;
+	videoMode?: "available" | "busy" | "active";
 	sharing?: Sharing;
 	state?: BrowserState;
 	remote?: { machine: string; name: string; paused?: boolean };

@@ -4,6 +4,7 @@
 
 ### Added
 
+- Stream private browser pixels as optional adaptive H.264 video over an owner-configured MoQ connection.
 - Browse one owner-approved SSH loopback service in a temporary local Chromium profile.
 - Explicitly share project sign-ins with a session without exposing existing private tabs.
 - Ordered participant input, recent activity and owner-controlled viewport sizing in shared sessions.

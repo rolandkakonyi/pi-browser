@@ -629,6 +629,29 @@ function Pane({ browser, run, send, nameOf }: BrowserProps & { browser: ReturnTy
 							<ComputerIcon size={16} />
 							{size}
 						</button>
+						{browser.videoMode && owner && (
+							<button
+								type="button"
+								aria-pressed={!!browser.video}
+								disabled={browser.connecting || (!browser.video && browser.videoMode !== "available")}
+								aria-label={browser.video ? "Video on" : "Video"}
+								aria-busy={browser.connecting}
+								onClick={browser.toggleVideo}
+								title={
+									browser.videoFailed
+										? "Video disconnected. Using JPEG."
+										: browser.video
+											? "Switch back to JPEG"
+											: browser.connecting
+												? "Connecting…"
+												: browser.videoMode === "busy"
+													? "Video in use"
+													: "Use a direct encrypted video connection to this Pi server"
+								}
+							>
+								{browser.connecting ? "…" : "Video"}
+							</button>
+						)}
 						<button
 							type="button"
 							aria-label="Annotate"
@@ -682,13 +705,14 @@ function Pane({ browser, run, send, nameOf }: BrowserProps & { browser: ReturnTy
 					{tool === "desktop" && (
 						<ManualSignIn url={activeUrl(state)} act={act} close={() => open()} fail={setError} />
 					)}
-					{state.frame && state.active ? (
+					{state.active ? (
 						<Screen
 							key={state.active}
 							human={human}
 							shared={!!sharing && sharing.mode !== "private"}
 							url={activeUrl(state)}
 							frame={state.frame}
+							video={browser.video}
 							viewport={state.viewport}
 							pendingSize={owner && state.fitPane && !showNotes ? pendingSize : undefined}
 							mode={showNotes ? "annotate" : tool === "elements" ? "inspect" : undefined}
@@ -712,9 +736,7 @@ function Pane({ browser, run, send, nameOf }: BrowserProps & { browser: ReturnTy
 								))}
 						</Screen>
 					) : (
-						<div className={styles.empty}>
-							{state.active ? "Waiting for page…" : "No open tabs. Enter a URL or open a new tab."}
-						</div>
+						<div className={styles.empty}>No open tabs. Enter a URL or open a new tab.</div>
 					)}
 					{dev && (
 						<div className={styles.panel}>

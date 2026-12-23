@@ -243,6 +243,11 @@ class Project {
 		for (const group of this.groups.values()) group.active?.wake();
 	}
 
+	videoTab(conversation: string, id: string) {
+		const tab = this.groups.get(conversation)?.active;
+		if (tab?.id === id && !this.desktop && !this.expired) return tab;
+	}
+
 	waitForChange(conversation: string, since: number) {
 		return this.groups.get(conversation)?.active?.waitForChange(since);
 	}
@@ -530,6 +535,21 @@ export class BrowserEngine {
 		if (scope.agent || scope.locked || scope.revokeOnly) return;
 		if (scope.machine) return this.remotes.waitForChange(scope, since);
 		return this.projects.get(profileKey(scope))?.waitForChange(groupName(scope), since);
+	}
+
+	// Reading a video frame must never create a profile, switch tabs or extend its lifetime.
+	videoTab(scope: Scope, id: string) {
+		if (
+			scope.agent ||
+			scope.participant ||
+			scope.locked ||
+			scope.grant ||
+			scope.machine ||
+			!scope.session ||
+			this.grants.has(scope.session)
+		)
+			return;
+		return this.projects.get(scope.project)?.videoTab(scope.conversation, id);
 	}
 
 	grantFor(session: string) {
