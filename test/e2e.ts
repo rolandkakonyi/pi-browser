@@ -13,17 +13,19 @@ import {
 	callAnswer,
 	ids,
 	owner,
+	type PagePerson,
+	person,
 	TEST_MODEL_PROVIDER,
 	type TestServer,
 	targetPath,
 	testModelProvider,
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
-import { chromium, type Page } from "playwright";
+import { type Browser, chromium, type Page } from "playwright";
 import { localServer, pluginRoot } from "./plugin-root.ts";
 
 // Only the model is scripted. Its calls go through code mode, the session worker and the plugin's server facet.
-async function session(server: TestServer, url: string) {
+async function session(server: TestServer, url: string, piece: string[] = []) {
 	const user = await owner(server, context);
 	const by = { kind: "person", person: user.person } as const;
 	const pi = await server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
@@ -49,6 +51,7 @@ async function session(server: TestServer, url: string) {
 		},
 		context,
 	);
+	const token = await tokenFor(server, user);
 	return server.host.root(async (ctx) => {
 		const things = await ctx.get(Things, {});
 		const { workspace: project } = await makeWorkspace(
@@ -68,22 +71,50 @@ async function session(server: TestServer, url: string) {
 			},
 			ctx,
 		);
-		const { token } = await (await ctx.get(SignIns, {})).issue(
-			{
-				person: user.person,
-				name: user.name,
-				provider: "test",
-				subject: user.person,
-				label: "browser test",
-				kind: "browser",
-			},
-			ctx,
-		);
 		return {
 			token,
-			path: targetPath([pi, project, workspace], { kind: "workspace", workspace }, { kind: "app", app: CodingApp }),
+			workspace,
+			path: targetPath(
+				[pi, project, workspace],
+				{ kind: "workspace", workspace },
+				{ kind: "app", app: CodingApp },
+				piece,
+			),
 		};
 	}, context);
+}
+
+async function tokenFor(server: TestServer, user: PagePerson) {
+	const { token } = await server.host.root(
+		async (ctx) =>
+			(await ctx.get(SignIns, {})).issue(
+				{
+					person: user.person,
+					name: user.name,
+					provider: "test",
+					subject: user.person,
+					label: "browser test",
+					kind: "browser",
+				},
+				ctx,
+			),
+		context,
+	);
+	return token;
+}
+
+async function openSession(server: TestServer, browser: Browser, token: string, path: string) {
+	const origin = `http://127.0.0.1:${server.port}`;
+	const page = await browser.newPage({
+		viewport: { width: 1600, height: 1000 },
+		storageState: {
+			cookies: [],
+			origins: [{ origin, localStorage: [{ name: SIGN_IN_STORAGE, value: token }] }],
+		},
+	});
+	page.setDefaultTimeout(15_000);
+	await page.goto(origin + path);
+	return page;
 }
 
 async function ask(page: Page, message: string, reply: string) {
@@ -105,6 +136,59 @@ async function waitForFit(page: Page) {
 		);
 	});
 }
+
+it("lets a participant navigate a shared browser until its owner makes it private", async (t) => {
+	const site = createServer((_request, response) => {
+		response.setHeader("Content-Type", "text/html");
+		response.end("<!doctype html><title>Shared fixture</title><body style='background:teal'>Shared page</body>");
+	});
+	site.listen(0, "127.0.0.1");
+	await once(site, "listening");
+	t.after(() => site[Symbol.asyncDispose]());
+	const address = site.address();
+	assert(address && typeof address !== "string");
+	const url = `http://127.0.0.1:${address.port}/shared`;
+	const server = await testServer({ ...localServer, plugins: [await pluginRoot(t), TEST_MODEL_PROVIDER] }, context);
+	t.after(() => server.close(context));
+	await using browser = await chromium.launch({ channel: "chromium" });
+	const { token, path, workspace } = await session(server, url, ["~side", "rolandkakonyi.browser.pane"]);
+	const guest = await person(server, { name: "Guest", in: [workspace], role: "participant" }, context);
+	const host = await openSession(server, browser, token, path);
+	const participant = await openSession(server, browser, await tokenFor(server, guest), path);
+	async function share(name: string) {
+		await host.getByRole("button", { name: "Browser sharing" }).click();
+		await host.getByRole("radio", { name }).check();
+		await host.getByRole("button", { name: "Apply sharing" }).click();
+	}
+
+	await share("Shared, isolated");
+	const location = participant.getByRole("textbox", { name: "Address" });
+	await location.fill(url);
+	await location.press("Enter");
+	for (const page of [host, participant]) {
+		await page.getByRole("button", { name: "Shared fixture", exact: true }).waitFor();
+		await page.getByText("Pi paused", { exact: true }).waitFor();
+		// Check the streamed pixels, not just the tab title or a previous blank frame.
+		await page.waitForFunction(() => {
+			const image = document.querySelector<HTMLImageElement>('img[alt="Browser page"]');
+			if (!image?.complete || !image.naturalWidth) return false;
+			const canvas = document.createElement("canvas").getContext("2d")!;
+			canvas.drawImage(image, 0, 0, 1, 1);
+			const [r, g, b] = canvas.getImageData(0, 0, 1, 1).data;
+			return r < 20 && g > 100 && b > 100;
+		});
+	}
+	assert.equal(await participant.getByRole("button", { name: "Browser sharing" }).count(), 0);
+	assert.equal(await participant.getByRole("button", { name: "Resume" }).count(), 0);
+	await host.getByRole("button", { name: "Resume" }).click();
+	await participant.getByRole("button", { name: "Take over" }).waitFor();
+
+	await share("Private");
+	await location.waitFor({ state: "detached" });
+	assert.equal(await participant.getByAltText("Browser page").count(), 0);
+	assert.deepEqual(server.errors, []);
+	assert.deepEqual(server.pageErrors, []);
+});
 
 it("opens an agent-controlled browser beside chat, suspends control and stages page feedback", async (t) => {
 	let probes = 0;
@@ -131,18 +215,9 @@ it("opens an agent-controlled browser beside chat, suspends control and stages p
 		context,
 	);
 	try {
-		const origin = `http://127.0.0.1:${server.port}`;
 		await using browser = await chromium.launch({ channel: "chromium" });
 		const { token, path } = await session(server, url);
-		const page = await browser.newPage({
-			viewport: { width: 1600, height: 1000 },
-			storageState: {
-				cookies: [],
-				origins: [{ origin, localStorage: [{ name: SIGN_IN_STORAGE, value: token }] }],
-			},
-		});
-		page.setDefaultTimeout(15_000);
-		await page.goto(origin + path);
+		const page = await openSession(server, browser, token, path);
 
 		await ask(page, "Open the fixture", "Navigation complete");
 		await page.getByRole("tab", { name: "Browser" }).waitFor();
