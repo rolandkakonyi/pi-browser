@@ -159,10 +159,24 @@ test("bind a transient popup to one private conversation, page and pause", async
 	await launchPopup();
 	await engine.run(a, { action: "navigate", url });
 	assert.deepEqual(await extensions(), []);
-	await launchPopup();
-	// Force cleanup's uninstall to fail: Chromium has already removed it.
+	// Fail the popup's own uninstall. A competing uninstall can close the
+	// context before Chromium acknowledges the test command on Windows.
+	const browser = context.browser()!;
+	const rootSession = await browser.newBrowserCDPSession();
+	t.mock.method(browser, "newBrowserCDPSession", async () => rootSession, { times: 1 });
+	const send = rootSession.send.bind(rootSession);
+	let failed = false;
+	t.mock.method(rootSession, "send", async (...args: Parameters<typeof send>) => {
+		if (args[0] === "Extensions.uninstall") {
+			failed = true;
+			throw new Error("Uninstall failed");
+		}
+		return send(...args);
+	});
+	const final = await launchPopup();
 	const closed = context.waitForEvent("close", { timeout: 5000 });
-	await cdp.send("Extensions.uninstall", { id: (await extensions())[0].id });
+	await assert.rejects(engine.run(a, { action: "dismissPopup", popup: final.id }), /Action closed/);
+	assert.ok(failed);
 	await closed;
 	const profile = launch.mock.calls[0].arguments[0];
 	assert.ok(!(await readdir(profile)).includes("Pi Browser Action"));
