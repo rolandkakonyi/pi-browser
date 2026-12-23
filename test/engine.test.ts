@@ -71,12 +71,30 @@ test("pane measurements resize automatic tabs without taking over or replacing a
 	assert.equal((await human({ action: "state", pane })).state!.fitPane, false);
 });
 
+test("a delayed title does not block pane frames or supply an agent's tab list", async (t) => {
+	const { url, run, state, evaluate } = await fixture(t);
+	const launch = t.mock.method(chromium, "launchPersistentContext");
+	await run({ action: "navigate", url });
+	const context = await launch.mock.calls[0].result!;
+	const pending = Promise.withResolvers<string>();
+	const title = t.mock.method(context.pages()[0], "title", () => pending.promise, { times: 1 });
+	const initial = await until(state, (s) => !!s.frame);
+	assert.equal(initial.tabs[0].title, "");
+	assert.equal(title.mock.callCount(), 1);
+	pending.resolve("Browser test");
+	await until(state, (s) => s.tabs[0].title === "Browser test");
+	await evaluate('document.title = "Updated"');
+	const tabs = (await run({ action: "tabs" })).result as BrowserState;
+	assert.equal(tabs.tabs[0].title, "Updated");
+	await until(state, (s) => s.tabs[0].title === "Updated");
+});
+
 test("Chromium renders revisioned JPEG frames, accepts input and captures matching DOM, style and region data", async (t) => {
 	const { url, run, human, state, evaluate } = await fixture(t);
 	await run({ action: "navigate", url });
 	const initial = await until(state, (s) => !!s.frame);
 	assert.match(initial.frame!, /^\/9j\//);
-	assert.equal(initial.tabs[0].title, "Browser test");
+	await until(state, (s) => s.tabs[0].title === "Browser test");
 	const after = await state(initial.revision);
 	assert.equal(Boolean(after.frame), after.revision !== initial.revision);
 	assert.match(String((await run({ action: "read" })).result), /Start/);

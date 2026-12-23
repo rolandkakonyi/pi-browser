@@ -17,6 +17,7 @@ import {
 // Before a pane connects, agent-only tabs still need a deterministic viewport.
 const viewport = { width: 1280, height: 800 };
 const idleTimeout = 30 * 60 * 1000;
+const titleIntervalMs = 500;
 let revision = 0;
 
 class Tab {
@@ -29,10 +30,24 @@ class Tab {
 	revision = 0;
 	fitPane = true;
 	scroll?: Point;
+	private title = "";
+	private nextTitleAt = 0;
 
 	constructor(page: Page, paused: () => boolean) {
 		this.page = page;
 		this.logs = diagnostics(page, paused);
+	}
+
+	// A busy renderer can stall page.title(). Keep at most one background read per tab.
+	paneTitle() {
+		if (performance.now() >= this.nextTitleAt) void this.refreshTitle();
+		return this.title;
+	}
+
+	private async refreshTitle() {
+		this.nextTitleAt = Infinity;
+		this.title = await this.page.title().catch(() => this.title);
+		this.nextTitleAt = performance.now() + titleIntervalMs;
 	}
 
 	async resize({ width, height }: Viewport) {
@@ -199,7 +214,7 @@ class Project {
 		const tabs = await Promise.all(
 			group.tabs.map(async (tab) => ({
 				id: tab.id,
-				title: await tab.page.title().catch(() => ""),
+				title: watch ? tab.paneTitle() : await tab.page.title().catch(() => ""),
 				url: tab.page.url(),
 			})),
 		);
