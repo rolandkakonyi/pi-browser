@@ -27,7 +27,15 @@ Run `node test/popup/probe.ts` separately. Add `--preview` to watch the scripted
 - Opening the popup URL as a regular tab does not grant access. Closing the action popup does not revoke access: it survives same-origin navigation but not a change of origin.
 - Compare the native select with a fixture that opts into `appearance: base-select`. Green pixels mark options painted in the popup. The probe checks keyboard selection in the first case, pointer selection in the second and a change event in both. It reports whether tab switches, outside page clicks and Escape dismiss the popup, then explicitly closes any remaining target.
 
-This tests a single window and a known popup URL, not arbitrary extension compatibility, OS focus or safe routing between conversations. It relies on experimental Chromium extension commands and non-flat CDP sessions. It does not enable extensions in the plugin.
+### Compare one window per conversation
+
+Run `node test/popup/routing.ts`. Each case starts a fresh disposable persistent context so no earlier `activeTab` grant carries over. Two same-URL tabs, A and B, share that context. The probe maps the Playwright pages to Chromium tabs and windows, checks which title the popup can read by script injection and clicks its Apply button to verify which title actually changes.
+
+- In one window, requesting inactive A grants access to active B and edits B.
+- With one tab per window, requesting either A or B grants access to and edits only the requested tab. The popup’s active `currentWindow` query agrees with the grant.
+- In headless Chromium 161, the popup’s active `lastFocusedWindow` query still selects B, even for an action on A after `a.bringToFront()`. Background and foreground here refer to that query, not OS focus. Extensions using it instead of `currentWindow` can select the wrong tab.
+
+These probes rely on a known popup URL, experimental Chromium extension commands and non-flat CDP sessions. Separate windows do not isolate extension permissions or profile data. The probes do not establish safe routing for arbitrary extensions or enable extensions in the plugin.
 
 ## Publish a release
 
