@@ -5,6 +5,7 @@
 ### Added
 
 - Optional collaborative control per conversation, with an explicit project-wide Pause Pi button.
+- Touch gestures for tapping, scrolling, selecting and zooming in the pane.
 - Context menus for pages, links, images and text, including PNG copy and save, Inspect and Annotate.
 - Plain-text clipboard actions, multi-click selection, keyboard shortcuts and Find in page.
 - Link destination previews, modified and middle clicks to open tabs, and mouse history buttons.
@@ -12,6 +13,7 @@
 
 ### Changed
 
+- Stream binary frames and refresh tab titles without blocking rendering.
 - Combine queued wheel events and poll more often during interaction than at rest. Higher-quality JPEG frames use more bandwidth, especially on animated pages.
 
 ### Fixed

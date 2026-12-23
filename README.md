@@ -35,6 +35,7 @@ Pi's browser tools open the pane without moving focus out of chat. You can also 
 
 ### Browse from the pane
 
+- On touchscreens, tap to click, swipe to scroll, or hold and drag to select text. Pinch to zoom and pan locally without resizing the page. A new touch stops momentum. The streamed page cannot open a phone's software keyboard.
 - Hover over a link to preview its destination without taking over. Middle-click or Cmd-click (Ctrl-click on Windows and Linux) opens it in a new tab. Use the mouse back and forward buttons for history.
 - Right-click, or Control-click on macOS, for link, image, editing, inspection and annotation actions. Sites that handle right-click keep their own menus. The pane looks up targets in the main document and open shadow roots, not inside frames.
 - **Copy image** and **Save image as…** use PNG. Save to a new file in the working folder. When Chromium can't read the original pixels, including many cross-origin images, the plugin captures the visible area instead.
