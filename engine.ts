@@ -199,7 +199,9 @@ class ProjectControl {
 		if (Array.from(this.profiles).some((profile) => profile.signingIn))
 			throw new Error("Quit desktop Chromium and return to the pane before continuing.");
 		await Promise.all(Array.from(this.profiles, (profile) => profile.clearPrivate()));
-		if (version === this.pauseVersion) this.controller = new AbortController();
+		if (version !== this.pauseVersion) return;
+		this.controller = new AbortController();
+		for (const profile of this.profiles) profile.wake();
 	}
 }
 

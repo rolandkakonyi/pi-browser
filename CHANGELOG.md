@@ -18,7 +18,7 @@
 ### Changed
 
 - Stream binary frames and refresh tab titles without blocking rendering.
-- Combine queued wheel events and wait for new frames instead of pacing the pane with a timer. Experimental 2× capture is opt-in at server launch. Animated pages and higher resolutions can use more bandwidth.
+- Combine queued wheel events and wait for new frames instead of pacing the pane with a timer. 2× capture is opt-in at server launch. Animated pages and higher resolutions can use more bandwidth.
 
 ### Fixed
 

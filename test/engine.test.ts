@@ -101,6 +101,11 @@ test("unchanged frames wait for new pixels, takeover or a bounded metadata refre
 	await human({ action: "takeover" });
 	await paused;
 	await assert.rejects(run({ action: "tabs" }), /human control/);
+	const resumed = wait(changed.revision);
+	assert.ok(resumed);
+	await human({ action: "resume" });
+	await resumed;
+	assert.equal((await state()).control, "idle");
 });
 
 test("a delayed title does not block pane frames or supply an agent's tab list", async (t) => {
