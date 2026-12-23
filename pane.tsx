@@ -139,6 +139,7 @@ function ActionButton({ state, act, tab }: { state: BrowserState; act: Action; t
 }
 
 function Navigation({
+	connecting,
 	state,
 	act,
 	address,
@@ -146,6 +147,7 @@ function Navigation({
 	state: BrowserState;
 	act: Action;
 	address: RefObject<HTMLInputElement | null>;
+	connecting: boolean;
 }) {
 	const tab = state.tabs.find((t) => t.id === state.active);
 	const [draft, setDraft] = useState<string>();
@@ -233,7 +235,7 @@ function Navigation({
 				<button type="submit" disabled={!draft?.trim()}>
 					Go
 				</button>
-				{state.toolbar && tab && (
+				{!connecting && state.toolbar && tab && (
 					<ActionButton key={`${state.toolbar.id}:${tab.url}`} tab={tab} state={state} act={act} />
 				)}
 			</form>
@@ -724,7 +726,13 @@ function Pane({ browser, run, send, nameOf }: BrowserProps & { browser: ReturnTy
 							</button>
 						</div>
 					)}
-					<Navigation key={`nav-${state.active}`} state={state} act={act} address={address} />
+					<Navigation
+						key={`nav-${state.active}`}
+						connecting={browser.connecting}
+						state={state}
+						act={act}
+						address={address}
+					/>
 					<div className={styles.row}>
 						<button
 							type="button"
