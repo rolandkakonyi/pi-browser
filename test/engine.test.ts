@@ -398,6 +398,22 @@ test("takeover blocks all project agents, interrupts pending actions and discard
 	assert.equal(await evaluate("performance.getEntriesByType('resource').some(r=>r.name.endsWith('private'))"), false);
 });
 
+test("a pending pane upload does not follow a participant to a different URL", async (t) => {
+	const { run, url, folder, human, state, evaluate } = await fixture(t);
+	await run({ action: "navigate", url });
+	await human({ action: "collaborate", enabled: true });
+	await writeFile(join(folder, "test.txt"), "synthetic");
+	const target = { tab: (await state()).active, url };
+	await evaluate("document.querySelector('#file').remove()");
+	const upload = assert.rejects(
+		human({ action: "upload", selector: "#file", path: "test.txt", target }),
+		/page changed/,
+	);
+	await run({ action: "navigate", url: `${url}other` });
+	await upload;
+	assert.equal(await evaluate("document.querySelector('#file').files.length"), 0);
+});
+
 test("uploads and downloads are regular project files only, with no overwrite or symlink escape", async (t) => {
 	const { url, root, folder, run, evaluate } = await fixture(t);
 	await run({ action: "navigate", url });

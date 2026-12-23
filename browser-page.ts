@@ -193,7 +193,12 @@ export async function pageAction(page: Page, command: Command, folder: string, s
 		}
 		case "upload": {
 			const path = await projectFile(folder, command.path, false);
-			await page.locator(command.selector).setInputFiles(path, { signal });
+			// A participant may navigate while Playwright waits for the selector.
+			// Bind once, then recheck: never retry a file transfer in a new document.
+			await using input = await page.locator(command.selector).elementHandle({ signal });
+			if (command.target && page.url() !== command.target.url)
+				throw new Error("The page changed. Confirm the file transfer again.");
+			await input.setInputFiles(path, { signal });
 			break;
 		}
 		case "download": {

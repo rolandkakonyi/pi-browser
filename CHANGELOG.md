@@ -19,6 +19,7 @@
 
 ### Fixed
 
+- Match streamed pixels to the pane on high-density hosts, release a held mouse after a gesture reset, and preserve Find focus when menus close.
 - A failed screencast connection during tab navigation no longer leaves the pane permanently disconnected.
 
 ## [0.1.1]
