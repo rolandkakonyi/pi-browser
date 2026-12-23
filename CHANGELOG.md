@@ -17,6 +17,12 @@
 
 - A failed screencast connection during tab navigation no longer leaves the pane permanently disconnected.
 
+## [0.1.1]
+
+### Added
+
+- Install from npm with `npm:pi-roam-browser` or pin a release with `npm:pi-roam-browser@0.1.1`. Existing Git installs continue to work.
+
 ## [0.1.0]
 
 ### Added
