@@ -362,10 +362,15 @@ test("uploads and downloads are regular project files only, with no overwrite or
 
 test("pane polling does not keep an idle profile alive or release takeover", async (t) => {
 	const { url, state, human, run } = await fixture(t, 2000);
+	// Chromium startup on a cold runner can take longer than the entire idle period.
+	t.mock.timers.enable({ apis: ["setTimeout"] });
 	await human({ action: "navigate", url });
 	await human({ action: "takeover" });
+	t.mock.timers.tick(1999);
 	assert.equal((await state()).tabs.length, 1);
-	const closed = await until(state, (s) => s.tabs.length === 0);
+	t.mock.timers.tick(1);
+	const closed = await state();
+	assert.equal(closed.tabs.length, 0);
 	assert.equal(closed.control, "human");
 	await assert.rejects(run({ action: "new" }), /human control/);
 	await human({ action: "resume" });
