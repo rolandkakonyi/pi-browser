@@ -13,6 +13,7 @@ import type { clipboard } from "./clipboard.ts";
 import { type MenuTarget, PageMenu } from "./page-menu.tsx";
 import styles from "./pane.module.css";
 import type { Command, Point, Region, Viewport } from "./protocol.ts";
+import { pagePoint, useTouch } from "./touch.ts";
 import type { Action, Run } from "./use-browser.ts";
 
 type ScreenProps = {
@@ -29,16 +30,8 @@ type ScreenProps = {
 	children: ReactNode;
 };
 
-// Positions on the wire and in saved annotations are Chromium CSS pixels, not sidebar pixels.
 function point(event: React.MouseEvent, viewport: Viewport): Point {
-	const box = event.currentTarget.getBoundingClientRect();
-	function pixel(offset: number, rendered: number, actual: number) {
-		return Math.max(0, Math.min(actual - 1, Math.floor((offset * actual) / rendered)));
-	}
-	return {
-		x: pixel(event.clientX - box.left, box.width, viewport.width),
-		y: pixel(event.clientY - box.top, box.height, viewport.height),
-	};
+	return pagePoint({ x: event.clientX, y: event.clientY }, event.currentTarget, viewport);
 }
 
 function rectangle(a: Point, b: Point): Region {
@@ -145,10 +138,10 @@ export function Screen({
 	const start = useRef<Point | null>(null);
 	const lastClick = useRef<{ at: Point; time: number; count: number } | undefined>(undefined);
 	const [selection, setSelection] = useState<Region>();
-	function pointer(event: PointerEvent<HTMLDivElement>, phase: "down" | "move" | "up") {
+	function pointer(event: PointerEvent<HTMLDivElement>, phase: "down" | "move" | "up" | "cancel") {
+		if (event.pointerType === "touch") return; // the stage takes fingers
 		const at = point(event, viewport);
 		if (phase === "move" && !start.current && !mode && !event.buttons) setHover(at);
-		if (phase !== "down" && !start.current && !(human && !mode && phase === "move")) return;
 		if (phase === "down") {
 			setHover(undefined);
 			event.currentTarget.focus({ preventScroll: true });
@@ -171,20 +164,29 @@ export function Screen({
 			}
 			if (event.button > 0) return;
 			event.currentTarget.setPointerCapture?.(event.pointerId);
+		}
+		press(phase, at);
+	}
+	function press(phase: "down" | "move" | "up" | "cancel", at: Point) {
+		if (phase !== "down" && !start.current && !(human && !mode && phase === "move")) return;
+		if (phase === "down") {
 			start.current = at;
+			const time = performance.now();
 			const last = lastClick.current;
-			const repeat = last && event.timeStamp - last.time < 450 && Math.hypot(last.at.x - at.x, last.at.y - at.y) < 5;
-			lastClick.current = { at, time: event.timeStamp, count: repeat && last.count < 3 ? last.count + 1 : 1 };
+			const repeat = last && time - last.time < 450 && Math.hypot(last.at.x - at.x, last.at.y - at.y) < 5;
+			lastClick.current = { at, time, count: repeat && last.count < 3 ? last.count + 1 : 1 };
 		}
 		if (!mode) {
 			const count = lastClick.current?.count ?? 1;
 			action({
 				action: "mouse",
-				event: phase,
+				event: phase === "cancel" ? "up" : phase,
 				...at,
 				button: "left",
 				...(phase !== "move" && count > 1 ? { clickCount: count } : {}),
 			});
+		} else if (phase === "cancel") {
+			setSelection(undefined);
 		} else if (mode === "inspect") {
 			if (phase === "up") action({ action: "inspect", ...at });
 		} else {
@@ -194,10 +196,42 @@ export function Screen({
 				setSelection(undefined);
 			} else setSelection(region);
 		}
-		if (phase === "up") start.current = null;
+		if (phase === "up" || phase === "cancel") start.current = null;
 	}
+	const { view, handlers, reset } = useTouch({
+		stage,
+		surface: input,
+		viewport,
+		picking: mode !== undefined,
+		action,
+		press(phase, client) {
+			if (phase === "down") {
+				setHover(undefined);
+				input.current!.focus({ preventScroll: true });
+			}
+			press(phase, pagePoint(client, input.current!, viewport));
+		},
+	});
+	// Screen is keyed by tab. Discard stale gestures here too, but let a gesture survive its own takeover.
+	const target = useRef({ human, mode, url, viewport });
+	useLayoutEffect(() => {
+		const last = target.current;
+		target.current = { human, mode, url, viewport };
+		if (
+			(last.human && !human) ||
+			last.mode !== mode ||
+			last.url !== url ||
+			last.viewport.width !== viewport.width ||
+			last.viewport.height !== viewport.height
+		) {
+			reset();
+			start.current = null;
+			lastClick.current = undefined;
+			setSelection(undefined);
+		}
+	}, [human, mode, url, viewport, reset]);
 	return (
-		<div ref={stage} className={styles.stage}>
+		<div ref={stage} className={styles.stage} {...handlers}>
 			{menu && <PageMenu target={menu} popup={popup} input={input} action={action} clip={clip} find={find} />}
 			{preview && (
 				<span className={styles.preview} dir="ltr">
@@ -210,6 +244,7 @@ export function Screen({
 					width: viewport.width * Math.min(1, (height || viewport.height) / viewport.height),
 					maxWidth: "100%",
 					aspectRatio: `${viewport.width}/${viewport.height}`,
+					transform: view.zoom > 1 ? `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` : undefined,
 				}}
 			>
 				<div
@@ -225,11 +260,7 @@ export function Screen({
 					onPointerDown={(e) => pointer(e, "down")}
 					onPointerMove={(e) => pointer(e, "move")}
 					onPointerUp={(e) => pointer(e, "up")}
-					onPointerCancel={(e) => {
-						if (!mode) pointer(e, "up");
-						start.current = null;
-						setSelection(undefined);
-					}}
+					onPointerCancel={(e) => pointer(e, "cancel")}
 					onContextMenu={(e) => {
 						e.preventDefault();
 						e.stopPropagation();

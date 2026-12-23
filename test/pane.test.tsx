@@ -190,6 +190,158 @@ it("passes multi-click counts to Chromium so word selection works", async () => 
 	);
 });
 
+/** Touches the page as fingers do. The stage takes them, so its size and the page's are what jsdom lacks. */
+async function fingers(surface: HTMLElement) {
+	// Let StrictMode replay the mount effects before starting a gesture.
+	await new Promise(requestAnimationFrame);
+	const screen = surface.parentElement!;
+	const stage = screen.parentElement!;
+	const size = (element: HTMLElement, names: string[]) => {
+		Object.defineProperty(element, names[0], { value: 400 });
+		Object.defineProperty(element, names[1], { value: 200 });
+	};
+	size(surface, ["offsetWidth", "offsetHeight"]);
+	size(stage, ["clientWidth", "clientHeight"]);
+	stage.getBoundingClientRect = () => new DOMRect(10, 20, 400, 200);
+	const touch = (id: number, x: number, y: number) => ({
+		pointerId: id,
+		pointerType: "touch",
+		clientX: x,
+		clientY: y,
+	});
+	return {
+		screen,
+		down: (id: number, x: number, y: number) => fireEvent.pointerDown(surface, touch(id, x, y)),
+		move: (id: number, x: number, y: number) => fireEvent.pointerMove(surface, touch(id, x, y)),
+		up: (id: number, x: number, y: number) => fireEvent.pointerUp(surface, touch(id, x, y)),
+		cancel: (id: number) => fireEvent.pointerCancel(surface, touch(id, 0, 0)),
+	};
+}
+
+it("a finger's tap clicks, its drag scrolls the page and never presses the mouse", async () => {
+	const { commands, surface } = await render();
+	const { down, move, up, cancel } = await fingers(surface);
+	down(1, 50, 90);
+	cancel(1);
+	down(2, 50, 90);
+	move(2, 53, 92);
+	assert.equal(commands.length, 0);
+	up(2, 53, 92);
+	await page.screen.findByText("You have control · Pi paused");
+	down(1, 110, 120);
+	move(1, 110, 100);
+	move(1, 110, 80);
+	await new Promise((resolve) => setTimeout(resolve, 80));
+	up(1, 110, 80);
+	await click("Resume");
+	await page.screen.findByText("Ready");
+	assert.deepEqual(
+		commands.filter((c) => c.action !== "takeover"),
+		[
+			{ action: "mouse", event: "down", x: 80, y: 140, button: "left" },
+			{ action: "mouse", event: "up", x: 80, y: 140, button: "left" },
+			{ action: "scroll", x: 200, y: 200, dx: -0, dy: 40 },
+			{ action: "resume" },
+		],
+	);
+});
+
+it("a finger held still presses the mouse, so a drag from there selects or moves", async () => {
+	const { commands, surface } = await render();
+	const { down, move, up } = await fingers(surface);
+	down(1, 50, 90);
+	await page.screen.findByText("You have control · Pi paused");
+	assert.deepEqual(commands.at(-1), { action: "mouse", event: "down", x: 80, y: 140, button: "left" });
+	move(1, 110, 90);
+	up(1, 110, 90);
+	await waitFor(() =>
+		assert.deepEqual(commands.at(-1), { action: "mouse", event: "up", x: 200, y: 140, button: "left" }),
+	);
+	assert.equal(
+		commands.some((c) => c.action === "scroll"),
+		false,
+	);
+});
+
+it("two fingers zoom the pane alone, also while annotating; Pi keeps control", async () => {
+	const { commands, surface } = await render();
+	const { screen, down, move, up } = await fingers(surface);
+	down(1, 160, 120);
+	down(2, 260, 120);
+	move(1, 110, 120);
+	move(2, 310, 120);
+	up(2, 310, 120);
+	up(1, 110, 120);
+	await waitFor(() => assert.match(screen.style.transform, /scale\(2\)/));
+	assert.equal(commands.length, 0);
+	await page.screen.findByText("Pi is controlling this browser");
+	await click("Annotate");
+	down(1, 110, 120);
+	down(2, 310, 120);
+	move(1, 185, 120);
+	move(2, 235, 120);
+	up(1, 185, 120);
+	move(2, 300, 180);
+	up(2, 300, 180);
+	await waitFor(() => assert.equal(screen.style.transform, ""));
+	assert.equal(
+		commands.some((c) => c.action === "annotate"),
+		false,
+	);
+});
+
+it("discards a pending finger hold when control is lost or the active tab changes", async () => {
+	const { commands, state, surface } = await render();
+	await click("Take over");
+	await page.screen.findByText("You have control · Pi paused");
+	const { down, up } = await fingers(surface);
+	down(1, 50, 90);
+	state.control = "idle";
+	await page.screen.findByText("Ready");
+	up(1, 50, 90);
+	down(2, 50, 90);
+	state.tabs = [...state.tabs, { id: "2", title: "Other", url }];
+	state.active = "2";
+	state.revision++;
+	await page.screen.findByRole("button", { name: "Other" });
+	assert.ok(!surface.isConnected);
+	await new Promise((resolve) => setTimeout(resolve, 500));
+	assert.deepEqual(commands, [{ action: "takeover" }]);
+});
+
+it("stops coasting when another client releases control", async () => {
+	const { commands, state, surface } = await render();
+	const { down, move, up } = await fingers(surface);
+	down(1, 110, 150);
+	move(1, 110, 130);
+	move(1, 110, 80);
+	up(1, 110, 80);
+	await page.screen.findByText("You have control · Pi paused");
+	await waitFor(() => assert.ok(commands.filter((c) => c.action === "scroll").length > 1));
+	state.control = "idle";
+	await page.screen.findByText("Ready");
+	const count = commands.length;
+	await new Promise(requestAnimationFrame);
+	await new Promise(requestAnimationFrame);
+	assert.equal(commands.length, count);
+});
+
+it("releases a held finger before Resume without taking over again on lift", async () => {
+	const { commands, surface } = await render();
+	const { down, up } = await fingers(surface);
+	down(1, 50, 90);
+	await click("Resume");
+	await page.screen.findByText("Ready");
+	up(1, 50, 90);
+	await page.screen.findByText("Ready");
+	assert.deepEqual(commands, [
+		{ action: "takeover" },
+		{ action: "mouse", event: "down", x: 80, y: 140, button: "left" },
+		{ action: "mouse", event: "up", x: 80, y: 140, button: "left" },
+		{ action: "resume" },
+	]);
+});
+
 it("stages, edits and removes notes, then sends one batch with the selected region and screenshot", async () => {
 	const { select, batches, commands } = await render();
 	await click("Annotate");

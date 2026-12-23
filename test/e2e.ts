@@ -243,3 +243,106 @@ it("opens an agent-controlled browser beside chat, suspends control and stages p
 		await server.close(context);
 	}
 });
+
+it("on a phone, a swipe scrolls the page, a tap clicks and a pinch zooms, without selecting text", async (t) => {
+	const reports: { y: number; selected: string; clicks: number }[] = [];
+	const site = createServer((request, response) => {
+		const { searchParams, pathname } = new URL(request.url!, "http://site");
+		if (pathname === "/report") {
+			reports.push(JSON.parse(searchParams.get("state")!));
+			response.end();
+			return;
+		}
+		response.setHeader("Content-Type", "text/html");
+		response.end(`<!doctype html><meta name="viewport" content="width=device-width"><title>Fixture</title>
+<body style="margin:0;font:20px sans-serif">${"<p>Some text to read on a long page.</p>".repeat(200)}
+<script>
+let clicks = 0;
+const report = () => fetch("/report?state=" + encodeURIComponent(JSON.stringify({ y: scrollY, selected: String(getSelection()), clicks })));
+addEventListener("scroll", report);
+addEventListener("click", () => { clicks++; report(); });
+document.addEventListener("selectionchange", report);
+</script>`);
+	});
+	site.listen(0, "127.0.0.1");
+	await once(site, "listening");
+	t.after(() => site[Symbol.asyncDispose]());
+	const address = site.address();
+	assert(address && typeof address !== "string");
+	const url = `http://127.0.0.1:${address.port}`;
+	const server = await testServer(
+		{ ...localServer, plugins: [await pluginRoot(t), TEST_MODEL_PROVIDER], idleMs: 60_000 },
+		context,
+	);
+	try {
+		const origin = `http://127.0.0.1:${server.port}`;
+		await using browser = await chromium.launch({ channel: "chromium" });
+		const { token, path } = await session(server, url);
+		const page = await browser.newPage({
+			viewport: { width: 412, height: 915 },
+			hasTouch: true,
+			isMobile: true,
+			deviceScaleFactor: 2,
+			storageState: {
+				cookies: [],
+				origins: [{ origin, localStorage: [{ name: SIGN_IN_STORAGE, value: token }] }],
+			},
+		});
+		page.setDefaultTimeout(15_000);
+		await page.goto(origin + path);
+		await ask(page, "Open the fixture", "Navigation complete");
+		await page.getByRole("tab", { name: "Browser" }).tap();
+		const screen = page.getByRole("application", { name: "Interactive browser" });
+		await waitForFit(page);
+		const box = (await screen.boundingBox())!;
+		const x = box.x + box.width / 2;
+		const y = box.y + box.height / 2;
+		const touches = await page.context().newCDPSession(page);
+		const touch = (type: "touchStart" | "touchMove" | "touchEnd", ...points: [number, number][]) =>
+			touches.send("Input.dispatchTouchEvent", {
+				type,
+				touchPoints: points.map(([x, y], id) => ({ x, y, id })),
+			});
+		const until = async (what: string, done: () => boolean | Promise<boolean>) => {
+			for (let tries = 0; !(await done()); tries++) {
+				assert.ok(tries < 100, `${what}: ${JSON.stringify(reports.at(-1))}`);
+				await page.waitForTimeout(50);
+			}
+		};
+
+		await touch("touchStart", [x, y + 150]);
+		for (let moved = 15; moved <= 300; moved += 15) {
+			await touch("touchMove", [x, y + 150 - moved]);
+			await page.waitForTimeout(8);
+		}
+		await touch("touchEnd");
+		await until("scrolled", () => (reports.at(-1)?.y ?? 0) > 250);
+		assert.ok(reports.every(({ selected, clicks }) => selected === "" && clicks === 0));
+
+		await page.getByRole("button", { name: "Resume" }).waitFor();
+		await touch("touchStart", [x, y]);
+		await touch("touchEnd");
+		await until("clicked", () => reports.at(-1)?.clicks === 1);
+
+		const width = async () => (await screen.boundingBox())!.width;
+		const scrolled = reports.at(-1)!.y;
+		await touch("touchStart", [x - 40, y], [x + 40, y]);
+		for (let spread = 50; spread <= 120; spread += 10) await touch("touchMove", [x - spread, y], [x + spread, y]);
+		await touch("touchEnd");
+		await until("zoomed", async () => (await width()) > box.width * 2.5);
+		assert.equal(reports.at(-1)!.y, scrolled);
+		// Magnified, a finger looks around this page before it scrolls the remote one.
+		const zoomed = (await screen.boundingBox())!;
+		await touch("touchStart", [x, y]);
+		await touch("touchMove", [x + 30, y]);
+		await touch("touchMove", [x + 60, y + 40]);
+		await page.waitForTimeout(100);
+		await touch("touchEnd");
+		await until("panned", async () => (await screen.boundingBox())!.x > zoomed.x);
+		assert.deepEqual(reports.at(-1), { y: scrolled, selected: "", clicks: 1 });
+		assert.deepEqual(server.errors, []);
+		assert.deepEqual(server.pageErrors, []);
+	} finally {
+		await server.close(context);
+	}
+});
