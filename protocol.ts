@@ -1,6 +1,6 @@
 import { bool, int, lit, num, obj, oneOf, opt, type Static, str, union } from "@earendil-works/pi-roam/v1";
 
-const sharingMode = oneOf("private", "isolated");
+const sharingMode = oneOf("private", "isolated", "authenticated");
 export type SharingMode = Static<typeof sharingMode>;
 export type Sharing = { view: string; mode: SharingMode; owner: boolean; files: boolean; locked?: boolean };
 export type Grant = { id: string; project: string; mode: Exclude<SharingMode, "private"> };
@@ -76,7 +76,7 @@ export const parameters = {
 export const Command = union([
 	obj({ action: lit("state"), since: opt(int()), pane: opt(obj(parameters.resize)) }),
 	obj({ action: oneOf("install", "takeover", "resume", "fit", "returnToPane") }),
-	obj({ action: lit("share"), mode: sharingMode }),
+	obj({ action: lit("share"), mode: sharingMode, confirmSignIns: opt(bool()) }),
 	obj({ action: lit("collaborate"), enabled: bool() }),
 	obj({ action: lit("desktop"), origin: url }),
 	obj({ action: lit("context"), ...position }),

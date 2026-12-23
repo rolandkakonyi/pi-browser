@@ -39,6 +39,7 @@ Use the **Private** button in the browser footer to choose who can browse. Only 
 
 - **Private** (default) requires an owner-only session. If the session has other members, only its owner can open the sharing form. No private tabs are streamed.
 - **Shared, isolated** opens a temporary profile for this session. Participants and editors can browse with you and Pi. Viewers cannot. Project sign-ins and private tabs stay separate. Switching out of this mode, an idle timeout or a restart discards its site data.
+- **Shared, authenticated** opens new tabs using the existing project profile. Confirm only if you trust every current and future participant with all its signed-in accounts. They can read and change site data and act as you. Stopping sharing closes shared tabs, not private tabs, and does not undo account actions or changes to sign-ins. Stop authenticated sharing across the project before desktop sign-in.
 
 People in the same conversation see the same page. The owner's pane sets the viewport; other screens scale to fit. Participants can pause Pi but only the owner can resume it, change control mode or install Chromium. Pausing Pi does **not** hide anything from other people. Shared browsers do not support desktop sign-in. File transfers require direct machine access; shared-session agents cannot transfer files through this plugin.
 

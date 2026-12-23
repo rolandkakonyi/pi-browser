@@ -146,7 +146,14 @@ class Tab {
 	}
 }
 
-type Group = { collaborative?: boolean; tabs: Tab[]; active?: Tab; opening?: Promise<void>; agents: number };
+type Group = {
+	retired?: boolean;
+	collaborative?: boolean;
+	tabs: Tab[];
+	active?: Tab;
+	opening?: Promise<void>;
+	agents: number;
+};
 
 // All profiles in a project share the pause, including isolated session browsers.
 class ProjectControl {
@@ -237,7 +244,23 @@ class Project {
 		}
 	}
 
+	async endSharing(id: string) {
+		const pages: Promise<void>[] = [];
+		for (const [key, group] of this.groups) {
+			if (!key.startsWith(`${id}:`)) continue;
+			this.groups.delete(key);
+			group.retired = true;
+			for (const tab of group.tabs) pages.push(tab.page.close());
+		}
+		await Promise.all(pages);
+	}
+
 	private track(group: Group, page: Page) {
+		// A tab or popup can finish opening after the owner stopped sharing.
+		if (group.retired) {
+			void page.close().catch(() => {});
+			return;
+		}
 		const tab = new Tab(page, () => this.control.controller.signal.aborted);
 		group.tabs.push(tab);
 		void group.active?.releaseMouse()?.catch(() => {});
@@ -430,11 +453,14 @@ export class BrowserEngine {
 		const { session, project, grant } = scope;
 		if (!session || scope.agent || scope.participant) throw new Error("Only the owner can change browser sharing.");
 		if (command.mode === (grant?.mode ?? "private")) return {};
+		if (command.mode === "authenticated" && !command.confirmSignIns)
+			throw new Error("Confirm sharing this project's sign-ins first.");
 		if (command.mode !== "private" && this.projects.get(project)?.signingIn)
 			throw new Error("Return to the pane before sharing.");
 		if (command.mode === "private") this.grants.delete(session);
 		else this.grants.set(session, { id: randomUUID(), project, mode: command.mode });
-		if (grant) {
+		if (grant?.mode === "authenticated") await this.projects.get(project)?.endSharing(grant.id);
+		else if (grant) {
 			const isolated = this.projects.get(grant.id);
 			this.projects.delete(grant.id);
 			if (isolated) {
@@ -491,17 +517,24 @@ export class BrowserEngine {
 			throw new Error("Desktop sign-in requires a private browser.");
 		if (noFiles && ["saveImage", "upload", "download"].includes(command.action))
 			throw new Error("File transfer requires hands-on access to This device.");
-		const key = grant?.id ?? scope.project;
+		if (
+			command.action === "desktop" &&
+			[...this.grants.values()].some((entry) => entry.project === scope.project && entry.mode === "authenticated")
+		)
+			throw new Error("Stop sharing project sign-ins before opening desktop Chromium.");
+		const isolated = grant?.mode === "isolated";
+		const key = isolated ? grant.id : scope.project;
 		let project = this.projects.get(key);
 		if (!project) {
 			// Playwright manages an empty-path profile in a disposable directory.
-			const profile = grant ? "" : join(this.root, createHash("sha256").update(scope.project).digest("hex"));
+			const profile = isolated ? "" : join(this.root, createHash("sha256").update(scope.project).digest("hex"));
 			project = new Project(this.chromium, profile, this.idleMs, this.controlFor(scope));
 			this.projects.set(key, project);
 		}
 		try {
+			// A shared project profile reuses cookies, never a private conversation's tabs.
 			const reply = await project.run(
-				scope,
+				grant?.mode === "authenticated" ? { ...scope, conversation: `${grant.id}:${scope.conversation}` } : scope,
 				participant && command.action === "state" ? { ...command, pane: undefined } : command,
 			);
 			if (command.action === "state") reply.sharing = sharing;

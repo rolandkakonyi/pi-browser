@@ -356,6 +356,34 @@ test("isolated sharing starts fresh, restricts participants and revokes their ac
 	assert.equal((await state()).active, privateTab);
 });
 
+test("authenticated sharing needs confirmation and reuses only the profile, not private tabs", async (t) => {
+	const { engine, run, state, evaluate, url } = await fixture(t);
+	await run({ action: "navigate", url });
+	await evaluate('localStorage.session="synthetic"');
+	const original = (await state()).active;
+	const owner = { session: "session", agent: false };
+	const share = { action: "share", mode: "authenticated" } as const;
+	await assert.rejects(run(share, owner), /Confirm sharing/);
+	await run({ ...share, confirmSignIns: true }, owner);
+	const grant = engine.grantFor("session")!;
+	const shared = { ...owner, grant };
+	const agent = { ...shared, agent: true };
+	const guest = { ...shared, participant: true };
+	const sharedTab = (await run({ action: "state" }, guest)).state!;
+	assert.notEqual(sharedTab.active, original);
+	await assert.rejects(run({ action: "switch", tab: original }, agent), /not found/);
+	await run({ action: "navigate", url }, agent);
+	assert.equal((await run({ action: "evaluate", script: "localStorage.session" }, agent)).result, "synthetic");
+	await assert.rejects(
+		run({ action: "desktop", origin: new URL(url).origin }, { agent: false, conversation: "sibling" }),
+		/Stop sharing/,
+	);
+	await run({ action: "share", mode: "private" }, shared);
+	await assert.rejects(run({ action: "state" }, guest), /sharing changed/);
+	assert.equal((await state()).active, original);
+	assert.equal(await evaluate("localStorage.session"), "synthetic");
+});
+
 test("collaboration is opt-in per conversation, never resumes Pi and honors project pauses", async (t) => {
 	const { run, human, url, evaluate, state } = await fixture(t);
 	await run({ action: "navigate", url });

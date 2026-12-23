@@ -523,6 +523,28 @@ it("shows only the sharing form before an owner opts into a shared session", asy
 	assert.deepEqual(commands, [{ action: "share", mode: "isolated" }]);
 });
 
+it("requires explicit consent before sharing project sign-ins", async () => {
+	const commands: Command[] = [];
+	page.render(
+		<BrowserPane
+			run={async (command) => {
+				if (command.action === "state")
+					return { sharing: { view: "project", mode: "private", locked: true, owner: true, files: true } };
+				commands.push(command);
+				return {};
+			}}
+			send={async () => {}}
+		/>,
+	);
+	await click("Browser sharing");
+	await page.user.click(page.screen.getByRole("radio", { name: "Shared, authenticated" }));
+	await click("Apply sharing");
+	assert.deepEqual(commands, []);
+	await page.user.click(page.screen.getByRole("checkbox", { name: /Share project sign-ins/ }));
+	await click("Apply sharing");
+	assert.deepEqual(commands, [{ action: "share", mode: "authenticated", confirmSignIns: true }]);
+});
+
 it("offers a one-click install then opens the first tab", async () => {
 	let installed = false;
 	page.render(
