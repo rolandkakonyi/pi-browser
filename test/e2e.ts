@@ -391,6 +391,7 @@ document.addEventListener("selectionchange", report);
 			await page.waitForTimeout(8);
 		}
 		await touch("touchEnd");
+		assert.deepEqual(await screen.boundingBox(), box, "takeover must not resize the page mid-gesture");
 		await until("scrolled", () => (reports.at(-1)?.y ?? 0) > 250);
 		assert.ok(reports.every(({ selected, clicks }) => selected === "" && clicks === 0));
 

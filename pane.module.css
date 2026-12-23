@@ -262,8 +262,16 @@
 	margin: 4px 0;
 	overflow-wrap: anywhere;
 }
-.status span {
-	margin-inline-end: auto;
+/* A longer control label must not resize the stage and cancel an active gesture. */
+.status > span:first-child {
+	flex: 1 1 3rem;
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.status > button:last-child {
+	min-width: 6rem;
 }
 .status span::before {
 	display: inline-block;
