@@ -4,7 +4,7 @@
 		"type": "git",
 		"url": "git+https://github.com/rolandkakonyi/pi-roam-browser.git"
 	},
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"description": "A Chromium browser beside Pi Roam conversations, with shared control, annotations and developer tools.",
 	"keywords": [
 		"pi-roam-plugin"
