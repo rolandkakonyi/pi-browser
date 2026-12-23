@@ -4,6 +4,7 @@
 
 ### Added
 
+- Browse one owner-approved SSH loopback service in a temporary local Chromium profile.
 - Explicitly share project sign-ins with a session without exposing existing private tabs.
 - Ordered participant input, recent activity and owner-controlled viewport sizing in shared sessions.
 - Owner-managed session sharing with temporary isolated profiles for participants, separate from project sign-ins.

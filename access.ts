@@ -12,7 +12,7 @@ import {
 	Workspace,
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
-import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import { Machine, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { callerKey, SessionAccess, type Things, WorkspaceKindOf } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
@@ -27,7 +27,7 @@ export function checkView(scope: Scope, action: Command["action"], view?: string
 }
 
 function denied() {
-	return forbidden("Browser requires an owner-only session with a local working folder.", {
+	return forbidden("Browser requires an owner-only session or explicitly shared local browser.", {
 		message: messages.message("denied"),
 	});
 }
@@ -92,15 +92,29 @@ export async function browserScope(
 	const location = own !== undefined ? own : primary !== undefined ? primary : agent.location.value;
 	if (!location) throw denied();
 	const machine = await things.answerOf({ workspace: session, thing: location.machine, callerKey: caller }, ctx);
+	const project = parent.kind.value === Project.name ? info.parent : session;
+	if (grant && grant.project !== project) throw denied();
+	// A move to SSH must not make an old local grant impossible to revoke.
+	if (grant && machine?.kind !== ThisDevice.name && allowSetup && principal.kind === "person" && !participant) {
+		return {
+			session,
+			project,
+			grant,
+			conversation: `${session}:${conversation}`,
+			folder: location.folder,
+			agent: false,
+			revokeOnly: true,
+		};
+	}
 	if (
-		machine?.kind !== ThisDevice.name ||
+		!machine ||
+		machine.implements !== Machine.name ||
+		(machine.kind !== ThisDevice.name && !(machine.kind === "pi.ssh.host" && !grant && !locked)) ||
 		!machine.ticks.includes(principal.kind === "worker" ? "work" : participant ? "read" : "use")
 	) {
 		throw denied();
 	}
 	ctx.abortSignal?.throwIfAborted();
-	const project = parent.kind.value === Project.name ? info.parent : session;
-	if (grant && grant.project !== project) throw denied();
 	return {
 		session,
 		project,
@@ -111,6 +125,7 @@ export async function browserScope(
 		noFiles: grant ? principal.kind === "worker" || !machine.ticks.includes("use") : false,
 		conversation: `${session}:${conversation}`,
 		folder: location.folder,
+		...(machine.kind === "pi.ssh.host" ? { machine: location.machine, machineName: machine.name } : {}),
 		agent: principal.kind === "worker",
 	};
 }

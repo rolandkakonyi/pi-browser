@@ -14,6 +14,8 @@ import {
 	siteOrigin,
 	type Viewport,
 } from "./protocol.ts";
+import { RemoteBrowsers, type RemoteProfile, restrictRemote } from "./remote-browser.ts";
+import type { RemoteHost } from "./remote-proxy.ts";
 
 // Before a pane connects, agent-only tabs still need a deterministic viewport.
 const viewport = { width: 1280, height: 800 };
@@ -192,7 +194,16 @@ class Project {
 	private readonly profile: string;
 	private readonly idleMs: number;
 
-	constructor(browser: typeof chromium, profile: string, idleMs: number, control: ProjectControl) {
+	private readonly remote?: RemoteProfile;
+
+	constructor(
+		browser: typeof chromium,
+		profile: string,
+		idleMs: number,
+		control: ProjectControl,
+		remote?: RemoteProfile,
+	) {
+		this.remote = remote;
 		this.control = control;
 		control.profiles.add(this);
 		this.chromium = browser;
@@ -224,6 +235,10 @@ class Project {
 	async close() {
 		this.desktop?.stop();
 		this.desktop = undefined;
+		if (this.remote) {
+			this.control.profiles.delete(this);
+			this.remote.dispose();
+		}
 		await this.closeContext();
 	}
 
@@ -280,11 +295,27 @@ class Project {
 				channel: "chromium",
 				chromiumSandbox: true,
 				// CDP encodes at the host display scale even when Playwright emulates a page DPR of one.
-				args: ["--force-device-scale-factor=1"],
+				args: [
+					"--force-device-scale-factor=1",
+					...(this.remote
+						? [
+								"--disable-quic",
+								"--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+								"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+							]
+						: []),
+				],
 				viewport,
 				headless: true,
+				...(this.remote && {
+					proxy: this.remote.proxy,
+					acceptDownloads: false,
+					serviceWorkers: "block",
+				}),
 			})
-			.then((context) => {
+			.then(async (context) => {
+				if (this.remote) await restrictRemote(context, this.remote);
+
 				context.setDefaultTimeout(10_000);
 				context.setDefaultNavigationTimeout(30_000);
 				this.blank = context.pages()[0];
@@ -329,8 +360,6 @@ class Project {
 	async run(scope: Scope, command: Command): Promise<Reply> {
 		const { agent, conversation } = scope;
 		const { action } = command;
-		// Only actions with an agent tool schema are available to a session worker.
-		if (agent && !Object.hasOwn(parameters, action)) throw new Error("This action is reserved for the browser owner");
 		if (this.closing) await this.closing;
 		const signal = agent ? this.control.controller.signal : undefined;
 		signal?.throwIfAborted();
@@ -447,6 +476,7 @@ class Project {
 
 export class BrowserEngine {
 	private projects = new Map<string, Project>();
+	private remotes = new RemoteBrowsers();
 	private grants = new Map<string, Grant>();
 
 	grantFor(session: string) {
@@ -492,12 +522,31 @@ export class BrowserEngine {
 		this.chromium = browser;
 		this.idleMs = idleMs;
 	}
-	async run(scope: Scope, command: Command): Promise<Reply> {
+	async run(scope: Scope, command: Command, reach?: () => Promise<RemoteHost>, remoteView?: string): Promise<Reply> {
+		if (scope.agent && !Object.hasOwn(parameters, command.action))
+			throw new Error("This action is reserved for the browser owner");
+		const remote = await this.remotes.run(
+			scope,
+			command,
+			reach,
+			remoteView,
+			(options) => new Project(this.chromium, "", this.idleMs, this.controlFor(scope), options),
+			this.controlFor(scope),
+		);
+		if (remote) return remote;
 		const { grant, session, locked, participant, noFiles } = scope;
 		const checkGrant = () => {
 			if (session && grant !== this.grantFor(session)) throw new Error("Browser sharing changed.");
 		};
 		checkGrant();
+		if (scope.revokeOnly) {
+			if (grant && !participant && !scope.agent) {
+				if (command.action === "state")
+					return { sharing: { view: grant.id, mode: grant.mode, owner: true, files: false, locked: true } };
+				if (command.action === "share" && command.mode === "private") return this.share(scope, command);
+			}
+			throw new Error("Stop sharing the local browser before using SSH.");
+		}
 		if (command.action === "share") return this.share(scope, command);
 		const sharing = {
 			view: grant?.id ?? scope.project,
@@ -541,6 +590,7 @@ export class BrowserEngine {
 				grant?.mode === "authenticated" ? { ...scope, conversation: `${grant.id}:${scope.conversation}` } : scope,
 				participant && command.action === "state" ? { ...command, pane: undefined } : command,
 			);
+			if (reply.context && noFiles) reply.context.noSave = true;
 			if (command.action === "state") reply.sharing = sharing;
 			return reply;
 		} finally {
@@ -548,7 +598,7 @@ export class BrowserEngine {
 		}
 	}
 	async close() {
-		await Promise.all([...this.projects.values()].map((project) => project.close()));
+		await Promise.all([this.remotes.close(), ...Array.from(this.projects.values(), (project) => project.close())]);
 		this.projects.clear();
 		this.controls.clear();
 		this.grants.clear();

@@ -13,6 +13,7 @@ import { callerKey, makeWorkspace, SessionAccess, Things } from "@earendil-works
 import { AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { ids, owner, person, ROOT_CONVERSATION, testServer, thingsStore } from "@earendil-works/pi-roam/v1/testing";
 import { browserScope, checkView } from "../access.ts";
+import type { Grant } from "../protocol.ts";
 import { localServer } from "./plugin-root.ts";
 
 it("binds access to the owner's session and checks effective sharing on each call", async (t) => {
@@ -66,6 +67,33 @@ it("binds access to the owner's session and checks effective sharing on each cal
 	assert.deepEqual(await scope(user), expected);
 	assert.deepEqual(await scope(worker), { ...expected, agent: true });
 	const denied = /owner-only session/;
+	// Exercise machine classification against the real session and shares, without an SSH target.
+	function asMachine(principal: PiRoamPrincipal, kind: string, ticks: string[], share?: Grant) {
+		const classified = new Proxy(things, {
+			get(target, property) {
+				if (property !== "answerOf") return Reflect.get(target, property, target);
+				return async (...args: Parameters<typeof things.answerOf>) => {
+					const answer = await target.answerOf(...args);
+					return answer && { ...answer, kind, ticks, name: "Synthetic SSH" };
+				};
+			},
+		});
+		return server.host.root(
+			(ctx) => browserScope(classified, session, ROOT_CONVERSATION, ctx, share, !!share),
+			context,
+			{
+				principal,
+			},
+		);
+	}
+	const ssh = "pi.ssh.host";
+	const remote = await asMachine(user, ssh, ["use"]);
+	assert.ok(remote.machine);
+	assert.equal(remote.machineName, "Synthetic SSH");
+	assert.deepEqual(await asMachine(worker, ssh, ["work"]), { ...remote, agent: true });
+	await assert.rejects(asMachine(user, ssh, ["work"]), denied);
+	await assert.rejects(asMachine(worker, ssh, ["use"]), denied);
+	await assert.rejects(asMachine(user, "pi.radius.machine", ["use"]), denied);
 	const sub = ids.conversation("2");
 	await assert.rejects(scope(user, session, sub), denied);
 	const agentThing = await server.host.root(
@@ -106,12 +134,19 @@ it("binds access to the owner's session and checks effective sharing on each cal
 	const guest = await person(server, { name: "Guest", in: [project.workspace], role: "viewer" }, context);
 	await assert.rejects(scope(user), denied);
 	await assert.rejects(scope(guest), denied);
+	await assert.rejects(asMachine(user, ssh, ["use"]), denied);
+	await assert.rejects(asMachine(worker, ssh, ["work"]), denied);
+	await assert.rejects(asMachine(guest, ssh, ["use"]), denied);
 	await assert.rejects(scope(worker), denied);
 	const privateSession = await createSession(project.workspace, false);
 	assert.equal((await scope(user, privateSession)).project, project.workspace);
 	await person(server, { name: "Editor", in: [privateSession] }, context);
 	await assert.rejects(scope(user, privateSession), denied);
 	const grant = { id: "test", mode: "isolated", project: project.workspace } as const;
+	const moved = await asMachine(user, ssh, ["use"], grant);
+	assert.equal(moved.revokeOnly, true);
+	assert.equal(moved.machine, undefined);
+	await assert.rejects(asMachine(worker, ssh, ["work"], grant), denied);
 	const access = (principal: PiRoamPrincipal, share?: typeof grant) =>
 		server.host.root((ctx) => browserScope(things, session, ROOT_CONVERSATION, ctx, share, true), context, {
 			principal,

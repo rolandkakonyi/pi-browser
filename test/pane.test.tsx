@@ -560,3 +560,39 @@ it("offers a one-click install then opens the first tab", async () => {
 	await click("Install Chromium");
 	await page.screen.findByAltText("Browser page");
 });
+
+it("asks before connecting to an SSH service and binds Disconnect to the approved profile", async () => {
+	const actions: Command[] = [];
+	const remote = { machine: "test-id", name: "Test host", paused: false };
+	let connected = false;
+	async function run(command: Command, grant?: string): Promise<Reply> {
+		if (command.action === "state")
+			return connected
+				? { state: { ...initial, control: "human", remote: { id: "grant", origin: "http://localhost:3000" } } }
+				: { remote };
+		actions.push(command);
+		if (command.action === "connect") connected = true;
+		if (command.action === "disconnect" && grant === "grant") {
+			connected = false;
+			remote.paused = true;
+		}
+		if (command.action === "resume") assert.equal(grant, remote.machine);
+		return {};
+	}
+	page.render(<BrowserPane run={run} send={async () => {}} />);
+	await page.screen.findByText("Connect to Test host over SSH");
+	assert.deepEqual(actions, []);
+	await page.user.type(page.screen.getByLabelText("Remote origin"), "http://localhost:3000");
+	await click("Connect");
+	await page.screen.findByText("SSH · http://localhost:3000");
+	assert.ok(page.screen.getByRole("button", { name: "Sign in" }).hasAttribute("disabled"));
+	assert.ok(page.screen.getByRole("button", { name: "File transfer" }).hasAttribute("disabled"));
+	await click("Disconnect");
+	await page.screen.findByText("Connect to Test host over SSH");
+	await click("Resume Pi");
+	assert.deepEqual(actions, [
+		{ action: "connect", machine: "test-id", origin: "http://localhost:3000" },
+		{ action: "disconnect" },
+		{ action: "resume" },
+	]);
+});

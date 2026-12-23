@@ -1,7 +1,25 @@
 import { join } from "node:path";
-import { allow, contribute, defineFacet, deny, invalid, isChordError } from "@earendil-works/pi-roam/v1";
-import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
-import { callerOfPrincipal, givesTo, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
+import {
+	allow,
+	BACKGROUND_CONTEXT,
+	type Ctx,
+	contribute,
+	defineFacet,
+	deny,
+	invalid,
+	isChordError,
+	type PiRoamPrincipal,
+	type SessionId,
+} from "@earendil-works/pi-roam/v1";
+import { type ConversationKey, switchesValue } from "@earendil-works/pi-roam/v1/harness";
+import {
+	callerOfPrincipal,
+	givesTo,
+	RemoteExecutionEnv,
+	ServerRuntime,
+	Things,
+} from "@earendil-works/pi-roam/v1/server";
+import { MachineConnections, reachMachine } from "@earendil-works/pi-roam/v1/server/environments";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { chromium } from "playwright";
 import { browserScope, checkView } from "./access.ts";
@@ -10,7 +28,9 @@ import { BrowserEngine } from "./engine.ts";
 import { Installer } from "./installer.ts";
 import { messages } from "./messages.ts";
 import { browserPlugin } from "./plugin.ts";
-import type { Reply } from "./protocol.ts";
+import type { Reply, Scope } from "./protocol.ts";
+import { sameLocation } from "./remote-browser.ts";
+import type { RemoteHost } from "./remote-proxy.ts";
 
 const switches = browserPlugin.thingValue(BrowserToolsKind, "switches", switchesValue(BROWSER_SWITCHES));
 const present = allow({});
@@ -28,8 +48,36 @@ export default defineFacet((host) => {
 	const installer = new Installer();
 	const inputs = new Map<string, Promise<void>>();
 	let engine: BrowserEngine | undefined;
+	let reach: (
+		session: SessionId,
+		conversation: ConversationKey,
+		scope: Scope,
+		principal: PiRoamPrincipal | undefined,
+		ctx?: Ctx<PiRoamPrincipal>,
+	) => Promise<RemoteHost>;
 	contribute(host, browserPlugin.id("runtime"), (self) => {
 		const runtime = self.registry(ServerRuntime);
+		const things = self.get(Things, {});
+		const connections = self.registry(MachineConnections);
+		reach = (session, conversation, scope, principal, ctx) => {
+			async function resolve(context: Ctx<PiRoamPrincipal>) {
+				if (!scope.machine) throw new Error("No SSH machine selected.");
+				const host = await reachMachine(things, connections.value, session, scope.machine, context);
+				if (!(host?.env instanceof RemoteExecutionEnv)) throw new Error("SSH browser connection unavailable.");
+				return { connection: host.env.connection, home: host.home };
+			}
+			if (ctx) return resolve(ctx);
+			// A page can load new resources after the pane's original call and hold have ended.
+			return runtime.value.host.root(
+				async (root) => {
+					const current = await browserScope(things, session, conversation, root, engine?.grantFor(session));
+					if (!sameLocation(current, scope)) throw new Error("SSH location changed");
+					return resolve(root);
+				},
+				BACKGROUND_CONTEXT,
+				{ principal },
+			);
+		};
 		self.open(
 			async () => {
 				engine = new BrowserEngine(join(runtime.value.dataDir, browserPlugin.name), chromium);
@@ -58,7 +106,7 @@ export default defineFacet((host) => {
 							current.grantFor(session),
 							["state", "share", "install", "returnToPane"].includes(command.action),
 						);
-						checkView(scope, command.action, view);
+						if (!scope.machine) checkView(scope, command.action, view);
 						try {
 							if (command.action === "install") {
 								if (scope.agent || scope.participant) throw new Error("Only the owner can install Chromium.");
@@ -71,7 +119,12 @@ export default defineFacet((host) => {
 									installation: scope.participant ? "Ask the owner to install Chromium." : installation,
 									canInstall: !scope.participant,
 								});
-							return answer(await current.run(scope, command));
+							const principal = ctx.principal;
+							const remote =
+								command.action === "connect"
+									? () => reach(session, conversation, scope, principal)
+									: () => reach(session, conversation, scope, principal, ctx);
+							return answer(await current.run(scope, command, remote, scope.machine ? view : undefined));
 						} catch (error) {
 							if (isChordError(error)) throw error;
 							const reason = error instanceof Error ? error.message : "Browser action failed";

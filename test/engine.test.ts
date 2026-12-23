@@ -378,7 +378,12 @@ test("authenticated sharing needs confirmation and reuses only the profile, not 
 		run({ action: "desktop", origin: new URL(url).origin }, { agent: false, conversation: "sibling" }),
 		/Stop sharing/,
 	);
-	await run({ action: "share", mode: "private" }, shared);
+	const moved = { ...shared, revokeOnly: true };
+	const setup = await run({ action: "state" }, moved);
+	assert.equal(setup.sharing?.locked, true);
+	assert.equal(setup.state, undefined);
+	await assert.rejects(run({ action: "share", mode: "isolated" }, moved), /Stop sharing/);
+	await run({ action: "share", mode: "private" }, moved);
 	await assert.rejects(run({ action: "state" }, guest), /sharing changed/);
 	assert.equal((await state()).active, original);
 	assert.equal(await evaluate("localStorage.session"), "synthetic");

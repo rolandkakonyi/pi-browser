@@ -1,4 +1,16 @@
-import { bool, int, lit, num, obj, oneOf, opt, type Static, str, union } from "@earendil-works/pi-roam/v1";
+import {
+	bool,
+	int,
+	lit,
+	num,
+	obj,
+	oneOf,
+	opt,
+	type Static,
+	str,
+	type ThingId,
+	union,
+} from "@earendil-works/pi-roam/v1";
 
 const sharingMode = oneOf("private", "isolated", "authenticated");
 export type SharingMode = Static<typeof sharingMode>;
@@ -10,10 +22,13 @@ export type Scope = {
 	folder: string;
 	agent: boolean;
 	session?: string;
+	machine?: ThingId;
+	machineName?: string;
 	grant?: Grant;
 	participant?: boolean;
 	person?: string;
 	noFiles?: boolean;
+	revokeOnly?: boolean;
 	locked?: boolean;
 };
 export type Point = { x: number; y: number };
@@ -25,6 +40,7 @@ export type PageContext = {
 	selected: boolean;
 	link?: string;
 	image?: boolean;
+	noSave?: boolean;
 };
 
 /** A captured selection. Screenshots use JPEG base64 without a data URL prefix. */
@@ -80,6 +96,8 @@ export const Command = union([
 	obj({ action: lit("share"), mode: sharingMode, confirmSignIns: opt(bool()) }),
 	obj({ action: lit("collaborate"), enabled: bool() }),
 	obj({ action: lit("desktop"), origin: url }),
+	obj({ action: lit("connect"), machine: str({ min: 1, max: 200 }), origin: str({ min: 1, max: 128 }) }),
+	obj({ action: lit("disconnect") }),
 	obj({ action: lit("context"), ...position }),
 	obj({ action: lit("link"), ...position }),
 	obj({ action: lit("selection") }),
@@ -117,6 +135,7 @@ export function siteOrigin(url?: string) {
 export type DesktopState = "opening" | "open" | "closed" | "failed";
 export type BrowserState = {
 	desktop?: DesktopState;
+	remote?: { origin: string; id: string };
 	lastInputBy?: string;
 	collaborative?: boolean;
 	scroll?: Point;
@@ -132,6 +151,7 @@ export type BrowserState = {
 export type Reply = {
 	sharing?: Sharing;
 	state?: BrowserState;
+	remote?: { machine: string; name: string; paused?: boolean };
 	context?: PageContext;
 	link?: string;
 	text?: string;

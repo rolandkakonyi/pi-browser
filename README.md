@@ -25,7 +25,7 @@ Open a session with a working folder on **This device**, then choose **+ → Bro
 
 > Open http://localhost:3000, try signing up with a test account, and check the console for errors.
 
-Pi's browser tools open the pane without moving focus out of chat. You can also enter an HTTP(S) URL yourself. `localhost` means the machine running Pi Roam.
+Pi's browser tools open the pane without moving focus out of chat. You can also enter an HTTP(S) URL yourself. With a local working folder, `localhost` means the machine running Pi Roam.
 
 - **Take control.** Click **Take over** or interact with the page. Pi's browser tools pause across the project until you click **Resume**. Closing the pane or sending feedback does not resume control.
 - **Work alongside Pi.** Switch **Auto takeover** to **Collaborative** to let Pi continue as you interact in this conversation. Use **Pause Pi** before entering anything private. Changing modes never resumes Pi. The mode resets when the browser closes.
@@ -60,7 +60,15 @@ Drag the divider to change the page's actual viewport. Click the dimensions for 
 
 ### Reach a remote app
 
-The working folder must be on **This device**, not an SSH host. For a remote app, enter a private network URL reachable from the Pi Roam server or forward the app's port to that server and open the forwarded localhost URL.
+With a folder on **This device**, open a URL reachable from the Pi Roam server, or forward a port to that server.
+
+With a folder on a **Pi Roam SSH host**, use an owner-only session. The host needs Pi Roam's remote process support and `node` on its PATH. Chromium still runs on the Pi Roam server, in a temporary profile without project sign-ins.
+
+1. Choose **+ → Browser** and check the displayed SSH host. Stop any previous local sharing first.
+2. Enter one origin, for example `http://localhost:3000`, then **Connect**. Use HTTP or HTTPS, `localhost` or `127.0.0.1`, and an explicit port. The service must listen on the host's IPv4 loopback address. HTTPS requires a trusted certificate.
+3. Check the page and choose **Resume** to let Pi use it. **Disconnect** closes those tabs and discards the temporary profile. It does not resume Pi. If needed, choose **Resume Pi** on the connection screen.
+
+This is for single-origin apps. Cross-origin assets, WebSockets (including some hot reload clients), service workers, browser file transfers and desktop sign-in aren't supported. Annotations still send screenshots to the conversation. Reconnect after an idle timeout, location change or lost connection.
 
 ## Before you sign in
 

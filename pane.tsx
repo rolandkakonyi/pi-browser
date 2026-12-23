@@ -130,6 +130,68 @@ function Navigation({
 	);
 }
 
+function Connect({
+	machine,
+	name,
+	paused,
+	run,
+	fail,
+}: {
+	machine: string;
+	name: string;
+	paused?: boolean;
+	run: Run;
+	fail: (message: string) => void;
+}) {
+	const [waiting, setWaiting] = useState(false);
+	return (
+		<form
+			className={styles.empty}
+			onSubmit={async (event) => {
+				event.preventDefault();
+				const origin = String(new window.FormData(event.currentTarget).get("origin")).trim();
+				setWaiting(true);
+				fail("");
+				try {
+					await run({ action: "connect", machine, origin });
+				} catch (error) {
+					fail(String(error));
+				} finally {
+					setWaiting(false);
+				}
+			}}
+		>
+			<strong>Connect to {name} over SSH</strong>
+			<span>
+				Allow this conversation to browse one service on the SSH host. This runs a Node.js helper there and opens a
+				temporary Chromium profile here. Pi stays paused until you resume.
+			</span>
+			<div className={styles.row}>
+				<input
+					aria-label="Remote origin"
+					type="url"
+					name="origin"
+					placeholder="http://localhost:3000"
+					required
+					autoComplete="off"
+				/>
+				<button type="submit" className={styles.primary} disabled={waiting}>
+					{waiting ? "Connecting…" : "Connect"}
+				</button>
+			</div>
+			{paused && (
+				<button
+					type="button"
+					disabled={waiting}
+					onClick={() => void run({ action: "resume" }).catch((error) => fail(String(error)))}
+				>
+					Resume Pi
+				</button>
+			)}
+		</form>
+	);
+}
+
 function ManualSignIn({
 	url,
 	act,
@@ -383,7 +445,7 @@ export function BrowserPane({ run, send, nameOf }: BrowserProps) {
 	// A sharing boundary must not carry over private notes, menu targets or form drafts.
 	return (
 		<Pane
-			key={browser.sharing?.locked ? "locked" : browser.sharing?.view}
+			key={browser.sharing?.locked ? "locked" : browser.view}
 			browser={browser}
 			run={browser.run}
 			nameOf={nameOf}
@@ -483,7 +545,7 @@ function Pane({ browser, run, send, nameOf }: BrowserProps & { browser: ReturnTy
 			await send(
 				notes.map((n) => n.annotation),
 				message.trim(),
-				sharing?.view,
+				browser.view,
 			);
 			setNotes([]);
 			setMessage("");
@@ -505,10 +567,24 @@ function Pane({ browser, run, send, nameOf }: BrowserProps & { browser: ReturnTy
 					</button>
 				</div>
 			)}
-			{!state ? (
+			{browser.remote ? (
+				<Connect {...browser.remote} run={run} fail={setError} />
+			) : !state ? (
 				<div className={styles.empty}>
 					<ComputerIcon size={28} />
-					{sharing?.locked ? (
+					{sharing?.locked && sharing.mode !== "private" ? (
+						<>
+							<span>This session still shares a browser on This device.</span>
+							<button
+								type="button"
+								onClick={() =>
+									void run({ action: "share", mode: "private" }).catch((error) => setError(String(error)))
+								}
+							>
+								Stop sharing local browser
+							</button>
+						</>
+					) : sharing?.locked ? (
 						<>
 							<span>This session has other members. Choose a shared browser to get started.</span>
 							{sharingControl}
@@ -526,6 +602,17 @@ function Pane({ browser, run, send, nameOf }: BrowserProps & { browser: ReturnTy
 				<DesktopSignIn status={state.desktop} act={act} fail={setError} />
 			) : (
 				<>
+					{state.remote && (
+						<div className={styles.row}>
+							SSH · {state.remote.origin}
+							<button
+								type="button"
+								onClick={() => void run({ action: "disconnect" }).catch((error) => setError(String(error)))}
+							>
+								Disconnect
+							</button>
+						</div>
+					)}
 					<Navigation key={`nav-${state.active}`} state={state} act={act} address={address} />
 					<div className={styles.row}>
 						<button
@@ -563,7 +650,7 @@ function Pane({ browser, run, send, nameOf }: BrowserProps & { browser: ReturnTy
 						<button
 							type="button"
 							title="File transfer"
-							disabled={sharing?.files === false}
+							disabled={!!state.remote || sharing?.files === false}
 							aria-label="File transfer"
 							aria-pressed={tool === "files"}
 							onClick={() => open(tool === "files" ? undefined : "files")}
@@ -583,7 +670,7 @@ function Pane({ browser, run, send, nameOf }: BrowserProps & { browser: ReturnTy
 							type="button"
 							aria-pressed={tool === "desktop"}
 							title="Manual sign-in on the server desktop"
-							disabled={!!draft || sending || (sharing && sharing.mode !== "private")}
+							disabled={!!state.remote || !!draft || sending || (sharing && sharing.mode !== "private")}
 							onClick={() => open(tool === "desktop" ? undefined : "desktop")}
 						>
 							Sign in

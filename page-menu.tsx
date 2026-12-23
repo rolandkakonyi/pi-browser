@@ -51,7 +51,7 @@ export function PageMenu({
 							{image && (
 								<>
 									<Menu.Item onClick={() => clip.image(at)}>Copy image</Menu.Item>
-									<Menu.Item onClick={() => setSaving(true)}>Save image as…</Menu.Item>
+									{!page.noSave && <Menu.Item onClick={() => setSaving(true)}>Save image as…</Menu.Item>}
 								</>
 							)}
 							{selected && editable && <Menu.Item onClick={clip.cut}>Cut</Menu.Item>}
