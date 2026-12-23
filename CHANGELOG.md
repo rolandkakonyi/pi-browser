@@ -5,6 +5,7 @@
 ### Added
 
 - Explicitly share project sign-ins with a session without exposing existing private tabs.
+- Ordered participant input, recent activity and owner-controlled viewport sizing in shared sessions.
 - Owner-managed session sharing with temporary isolated profiles for participants, separate from project sign-ins.
 - Optional collaborative control per conversation, with an explicit project-wide Pause Pi button.
 - Touch gestures for tapping, scrolling, selecting and zooming in the pane.

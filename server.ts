@@ -26,6 +26,7 @@ export default defineFacet((host) => {
 	serveToolSwitches(host, BrowserToolsKind, BROWSER_SWITCHES, switches);
 	// The engine belongs to this facet, not the page's transient remote hold.
 	const installer = new Installer();
+	const inputs = new Map<string, Promise<void>>();
 	let engine: BrowserEngine | undefined;
 	contribute(host, browserPlugin.id("runtime"), (self) => {
 		const runtime = self.registry(ServerRuntime);
@@ -48,32 +49,54 @@ export default defineFacet((host) => {
 				run: async ({ conversation, command, view }, ctx) => {
 					const current = engine;
 					if (!current) throw invalid("args", "Browser is not ready");
-					const scope = await browserScope(
-						things,
-						session,
-						conversation,
-						ctx,
-						current.grantFor(session),
-						["state", "share", "install", "returnToPane"].includes(command.action),
-					);
-					checkView(scope, command.action, view);
-					try {
-						if (command.action === "install") {
-							if (scope.agent || scope.participant) throw new Error("Only the owner can install Chromium.");
-							installer.start();
-							return answer({ installation: installer.required });
+					const dispatch = async () => {
+						const scope = await browserScope(
+							things,
+							session,
+							conversation,
+							ctx,
+							current.grantFor(session),
+							["state", "share", "install", "returnToPane"].includes(command.action),
+						);
+						checkView(scope, command.action, view);
+						try {
+							if (command.action === "install") {
+								if (scope.agent || scope.participant) throw new Error("Only the owner can install Chromium.");
+								installer.start();
+								return answer({ installation: installer.required });
+							}
+							const installation = installer.required;
+							if (installation && command.action !== "share")
+								return answer({
+									installation: scope.participant ? "Ask the owner to install Chromium." : installation,
+									canInstall: !scope.participant,
+								});
+							return answer(await current.run(scope, command));
+						} catch (error) {
+							if (isChordError(error)) throw error;
+							const reason = error instanceof Error ? error.message : "Browser action failed";
+							throw invalid("args", reason, { message: messages.message("error", reason) });
 						}
-						const installation = installer.required;
-						if (installation && command.action !== "share")
-							return answer({
-								installation: scope.participant ? "Ask the owner to install Chromium." : installation,
-								canInstall: !scope.participant,
-							});
-						return answer(await current.run(scope, command));
-					} catch (error) {
-						if (isChordError(error)) throw error;
-						const reason = error instanceof Error ? error.message : "Browser action failed";
-						throw invalid("args", reason, { message: messages.message("error", reason) });
+					};
+					// Queue shared pane input before resolving access so a slower permission
+					// lookup can't reorder two people's actions. Never queue a pause or revocation.
+					if (
+						!current.grantFor(session) ||
+						ctx.principal?.kind !== "person" ||
+						["state", "takeover", "resume", "share", "link", "diagnostics"].includes(command.action)
+					)
+						return dispatch();
+					const key = `${session}:${conversation}`;
+					const next = (inputs.get(key) ?? Promise.resolve()).then(dispatch);
+					const tail = next.then(
+						() => {},
+						() => {},
+					);
+					inputs.set(key, tail);
+					try {
+						return await next;
+					} finally {
+						if (inputs.get(key) === tail) inputs.delete(key);
 					}
 				},
 			};

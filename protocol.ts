@@ -12,6 +12,7 @@ export type Scope = {
 	session?: string;
 	grant?: Grant;
 	participant?: boolean;
+	person?: string;
 	noFiles?: boolean;
 	locked?: boolean;
 };
@@ -116,6 +117,7 @@ export function siteOrigin(url?: string) {
 export type DesktopState = "opening" | "open" | "closed" | "failed";
 export type BrowserState = {
 	desktop?: DesktopState;
+	lastInputBy?: string;
 	collaborative?: boolean;
 	scroll?: Point;
 	tabs: { id: string; title: string; url: string }[];

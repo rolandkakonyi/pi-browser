@@ -8,6 +8,7 @@ import {
 	plugin,
 	useAction,
 	useHeld,
+	usePeople,
 	useRegistry,
 } from "@earendil-works/pi-roam/v1/web";
 import { type SwitchLabel, switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
@@ -75,6 +76,7 @@ function BrowserView({ session, conversation, route }: SidePartProps<Conversatio
 
 const none = [] as const;
 function Connected({ session, conversation }: { session: SessionId; conversation: ConversationKey }) {
+	const people = usePeople(session);
 	const hold = useHeld(Browser, { session }, none);
 	const browser = hold.kind === "ready" ? hold.held : undefined;
 	const { overlap } = useAction(browser);
@@ -127,7 +129,15 @@ function Connected({ session, conversation }: { session: SessionId; conversation
 	return (
 		<>
 			{Attacher && <Attacher where={where} report={setUpload} />}
-			<BrowserPane run={run} send={send} />
+			<BrowserPane
+				run={run}
+				send={send}
+				nameOf={(id) =>
+					people.kind === "ready"
+						? people.rows.find((row) => row.party.kind === "person" && row.party.person === id)?.name
+						: undefined
+				}
+			/>
 		</>
 	);
 }

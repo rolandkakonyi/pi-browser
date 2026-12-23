@@ -17,7 +17,11 @@ import { bounds, Screen } from "./screen.tsx";
 import { BrowserSharing } from "./sharing.tsx";
 import { type Action, activeUrl, type Run, useBrowser } from "./use-browser.ts";
 
-type BrowserProps = { run: Run; send: (annotations: Annotation[], message: string, view?: string) => Promise<void> };
+type BrowserProps = {
+	nameOf?: (id: string) => string | undefined;
+	run: Run;
+	send: (annotations: Annotation[], message: string, view?: string) => Promise<void>;
+};
 type Note = { id: number; tab: string; annotation: Annotation };
 type Tool = "annotate" | "desktop" | "files" | "elements" | Panel;
 
@@ -374,7 +378,7 @@ function Pin({
 	);
 }
 
-export function BrowserPane({ run, send }: BrowserProps) {
+export function BrowserPane({ run, send, nameOf }: BrowserProps) {
 	const browser = useBrowser(run);
 	// A sharing boundary must not carry over private notes, menu targets or form drafts.
 	return (
@@ -382,12 +386,13 @@ export function BrowserPane({ run, send }: BrowserProps) {
 			key={browser.sharing?.locked ? "locked" : browser.sharing?.view}
 			browser={browser}
 			run={browser.run}
+			nameOf={nameOf}
 			send={send}
 		/>
 	);
 }
 
-function Pane({ browser, run, send }: BrowserProps & { browser: ReturnType<typeof useBrowser> }) {
+function Pane({ browser, run, send, nameOf }: BrowserProps & { browser: ReturnType<typeof useBrowser> }) {
 	const {
 		pane,
 		pendingSize,
@@ -594,6 +599,7 @@ function Pane({ browser, run, send }: BrowserProps & { browser: ReturnType<typeo
 						<Screen
 							key={state.active}
 							human={human}
+							shared={!!sharing && sharing.mode !== "private"}
 							url={activeUrl(state)}
 							frame={state.frame}
 							viewport={state.viewport}
@@ -717,6 +723,11 @@ function Pane({ browser, run, send }: BrowserProps & { browser: ReturnType<typeo
 					)}
 					<div className={styles.status} data-control={state.control}>
 						<span>
+							{state.lastInputBy && (
+								<small className={styles.activity}>
+									Last input: {nameOf?.(state.lastInputBy) || "Participant"}
+								</small>
+							)}
 							{human
 								? sharing && sharing.mode !== "private"
 									? "Pi paused"

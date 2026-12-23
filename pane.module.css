@@ -270,6 +270,10 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
+.activity {
+	margin-inline-end: 0.5rem;
+	font-size: inherit;
+}
 .status > button:last-child {
 	min-width: 6rem;
 }

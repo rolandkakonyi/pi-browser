@@ -107,6 +107,7 @@ export async function browserScope(
 		grant,
 		locked,
 		participant,
+		...(grant && principal.kind === "person" ? { person: principal.person } : {}),
 		noFiles: grant ? principal.kind === "worker" || !machine.ticks.includes("use") : false,
 		conversation: `${session}:${conversation}`,
 		folder: location.folder,

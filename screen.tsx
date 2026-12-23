@@ -22,6 +22,7 @@ type ScreenProps = {
 	pendingSize?: React.RefObject<Viewport | undefined>;
 	mode: "annotate" | "inspect" | undefined;
 	human: boolean;
+	shared?: boolean;
 	url?: string;
 	action: Action;
 	run: Run;
@@ -62,6 +63,7 @@ export function Screen({
 	pendingSize,
 	mode,
 	human,
+	shared,
 	url,
 	action,
 	run,
@@ -168,7 +170,7 @@ export function Screen({
 		press(phase, at);
 	}
 	function press(phase: "down" | "move" | "up" | "cancel", at: Point) {
-		if (phase !== "down" && !start.current && !(human && !mode && phase === "move")) return;
+		if (phase !== "down" && !start.current && !(human && !shared && !mode && phase === "move")) return;
 		if (phase === "down") {
 			start.current = at;
 			const time = performance.now();

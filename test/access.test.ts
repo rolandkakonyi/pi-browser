@@ -121,7 +121,13 @@ it("binds access to the owner's session and checks effective sharing on each cal
 	await assert.rejects(access(guest, grant), denied);
 	const participant = await person(server, { name: "Participant", in: [session], role: "participant" }, context);
 	await assert.rejects(access(participant), denied);
-	assert.deepEqual(await access(participant, grant), { ...expected, grant, participant: true, noFiles: true });
+	assert.deepEqual(await access(participant, grant), {
+		...expected,
+		grant,
+		person: participant.person,
+		participant: true,
+		noFiles: true,
+	});
 	assert.equal((await access(worker, grant)).noFiles, true);
 	const shared = await access(user, grant);
 	assert.equal(shared.noFiles, false);

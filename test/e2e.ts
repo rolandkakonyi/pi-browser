@@ -179,6 +179,7 @@ it("lets a participant navigate a shared browser until its owner makes it privat
 	const location = participant.getByRole("textbox", { name: "Address" });
 	await location.fill(url);
 	await location.press("Enter");
+	await host.getByText("Last input: Guest", { exact: true }).waitFor();
 	for (const page of [host, participant]) {
 		await page.getByRole("button", { name: "Shared fixture", exact: true }).waitFor();
 		await page.getByText("Pi paused", { exact: true }).waitFor();

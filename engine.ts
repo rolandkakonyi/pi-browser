@@ -148,6 +148,7 @@ class Tab {
 
 type Group = {
 	retired?: boolean;
+	lastInput?: { person: string; at: number };
 	collaborative?: boolean;
 	tabs: Tab[];
 	active?: Tab;
@@ -312,6 +313,8 @@ class Project {
 		return {
 			desktop: this.desktop?.state,
 			collaborative: !!group.collaborative,
+			lastInputBy:
+				group.lastInput && performance.now() - group.lastInput.at < 3000 ? group.lastInput.person : undefined,
 			tabs,
 			active: active?.id ?? "",
 			fitPane: active?.fitPane ?? true,
@@ -349,6 +352,7 @@ class Project {
 			return {};
 		}
 		const group: Group = this.groups.get(conversation) ?? { tabs: [], agents: 0 };
+		if (scope.person && !poll && action !== "tabs") group.lastInput = { person: scope.person, at: performance.now() };
 		if (command.action === "collaborate") {
 			if (!this.groups.has(conversation)) throw new Error("Open a browser tab first.");
 			group.collaborative = command.enabled;
