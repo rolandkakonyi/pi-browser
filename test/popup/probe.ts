@@ -62,7 +62,7 @@ await page.locator("#tab").evaluate(
 const image = page.locator("#popup");
 const sentinel = page.getByRole("textbox");
 await sentinel.focus();
-let active: Awaited<ReturnType<typeof attach>>;
+let active: Awaited<ReturnType<typeof attach<Pixels>>>;
 let queue = Promise.resolve();
 await page.exposeFunction("clickAt", (x: number, y: number) => {
 	const popup = active;

@@ -10,9 +10,16 @@ import {
 	SearchIcon,
 	UploadFileIcon,
 } from "@earendil-works/pi-roam/v1/web";
-import { type KeyboardEvent, type RefObject, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type RefObject, useEffect, useEffectEvent, useRef, useState } from "react";
 import styles from "./pane.module.css";
-import { type Annotation, type BrowserState, type DesktopState, type Panel, siteOrigin } from "./protocol.ts";
+import {
+	type Annotation,
+	type BrowserState,
+	type DesktopState,
+	type Panel,
+	type PopupFrame,
+	siteOrigin,
+} from "./protocol.ts";
 import { bounds, Screen } from "./screen.tsx";
 import { BrowserSharing } from "./sharing.tsx";
 import { type Action, activeUrl, type Run, useBrowser } from "./use-browser.ts";
@@ -28,6 +35,56 @@ type Tool = "annotate" | "desktop" | "files" | "elements" | Panel;
 function target(value: string) {
 	if (/^(https?:\/\/|about:blank$)/i.test(value)) return value;
 	return /^(localhost|127\.0\.0\.1|\[::1\])(?:[:/?#]|$)/i.test(value) ? `http://${value}` : `https://${value}`;
+}
+
+function ActionPopup({ frame, act }: { frame: PopupFrame; act: Action }) {
+	const image = useRef<HTMLImageElement>(null);
+	const popup = frame.id;
+	// Losing the view can revoke the RPC itself. The server also expires
+	// unwatched popups and closes them on sharing or location changes.
+	const dismiss = useEffectEvent(() => act({ action: "dismissPopup", popup }, undefined, () => {}));
+	useEffect(() => {
+		image.current?.focus();
+		function outside(event: PointerEvent) {
+			if (event.target !== image.current) dismiss();
+		}
+		document.addEventListener("pointerdown", outside, true);
+		document.addEventListener("visibilitychange", dismiss);
+		window.addEventListener("blur", dismiss);
+		return () => {
+			document.removeEventListener("pointerdown", outside, true);
+			document.removeEventListener("visibilitychange", dismiss);
+			window.removeEventListener("blur", dismiss);
+			dismiss();
+		};
+	}, []);
+	return (
+		<img
+			ref={image}
+			className={styles.popup}
+			alt="Popup probe"
+			draggable={false}
+			tabIndex={-1}
+			src={`data:image/jpeg;base64,${frame.jpeg}`}
+			onClick={(event) => {
+				const element = event.currentTarget;
+				const box = element.getBoundingClientRect();
+				act({
+					action: "popupClick",
+					popup,
+					x: ((event.clientX - box.left) * element.naturalWidth) / box.width,
+					y: ((event.clientY - box.top) * element.naturalHeight) / box.height,
+				});
+			}}
+			onKeyDown={(event) => {
+				event.preventDefault();
+				event.stopPropagation();
+				if (event.key === "Escape") act({ action: "dismissPopup", popup });
+				else if (!event.metaKey && !event.altKey && !event.ctrlKey)
+					act({ action: "popupKey", popup, key: event.key });
+			}}
+		/>
+	);
 }
 
 function Navigation({
@@ -125,6 +182,18 @@ function Navigation({
 				<button type="submit" disabled={!draft?.trim()}>
 					Go
 				</button>
+				{state.toolbar && (
+					<button
+						type="button"
+						title="Popup probe · pauses Pi"
+						disabled={siteOrigin(tab?.url) === "about:blank" || !!state.popup}
+						aria-expanded={!!state.popup}
+						onClick={() => tab && act({ action: "openPopup", tab: tab.id, url: tab.url })}
+					>
+						Popup probe
+					</button>
+				)}
+				{state.toolbar && state.popup?.jpeg && <ActionPopup key={state.popup.id} frame={state.popup} act={act} />}
 			</form>
 		</>
 	);
@@ -489,7 +558,7 @@ function Pane({ browser, run, send, nameOf }: BrowserProps & { browser: ReturnTy
 		pane.current?.querySelector<HTMLElement>('[role="application"]')?.focus();
 	}
 	function shortcut(e: KeyboardEvent) {
-		if (!state || state.desktop || e.nativeEvent.isComposing || e.shiftKey) return;
+		if (!state || state.desktop || state.popup || e.nativeEvent.isComposing || e.shiftKey) return;
 		const key = e.key.toLowerCase();
 		const primary = e.metaKey || e.ctrlKey;
 		if (primary && !e.altKey && key === "l") address.current?.select();

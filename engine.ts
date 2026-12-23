@@ -3,11 +3,13 @@ import { join } from "node:path";
 import type { BrowserContext, CDPSession, chromium, Page } from "playwright";
 import { diagnostics, pageAction } from "./browser-page.ts";
 import { Desktop } from "./desktop.ts";
+import { Popup, windowPage } from "./popup.ts";
 import {
 	type BrowserState,
 	type Command,
 	type Grant,
 	type Point,
+	type PopupCommand,
 	parameters,
 	type Reply,
 	type Scope,
@@ -195,6 +197,8 @@ class Project {
 	private readonly idleMs: number;
 
 	private readonly remote?: RemoteProfile;
+	private readonly fixture?: string;
+	popup?: Popup;
 
 	constructor(
 		browser: typeof chromium,
@@ -202,7 +206,9 @@ class Project {
 		idleMs: number,
 		control: ProjectControl,
 		remote?: RemoteProfile,
+		fixture?: string,
 	) {
+		this.fixture = fixture;
 		this.remote = remote;
 		this.control = control;
 		control.profiles.add(this);
@@ -216,6 +222,7 @@ class Project {
 	}
 
 	async clearPrivate() {
+		if (this.popup) await this.popup.close();
 		const tabs = [...this.groups.values()].flatMap((group) => group.tabs);
 		await Promise.all(tabs.map((tab) => tab.releaseMouse()));
 		await Promise.all(tabs.map((tab) => tab.page.evaluate(() => performance.clearResourceTimings()).catch(() => {})));
@@ -246,12 +253,19 @@ class Project {
 		if (this.closing) return this.closing;
 		clearTimeout(this.timer);
 		this.expired = true;
+		const popup = this.popup;
 		this.blank = undefined;
 		this.groups.clear();
 		const context = this.context;
 		this.context = undefined;
 		if (context) {
-			this.closing = context.then((value) => value.close());
+			this.closing = context.then(async (value) => {
+				try {
+					if (popup) await popup.close();
+				} finally {
+					await value.close();
+				}
+			});
 			try {
 				await this.closing;
 			} finally {
@@ -277,6 +291,7 @@ class Project {
 			void page.close().catch(() => {});
 			return;
 		}
+		if (this.popup && this.popup.page === group.active?.page) this.popup.dismiss();
 		const tab = new Tab(page, () => this.control.controller.signal.aborted);
 		group.tabs.push(tab);
 		void group.active?.releaseMouse()?.catch(() => {});
@@ -294,6 +309,7 @@ class Project {
 			.launchPersistentContext(this.profile, {
 				channel: "chromium",
 				chromiumSandbox: true,
+				...(this.fixture && { ignoreDefaultArgs: ["--disable-extensions"] }),
 				// CDP encodes at the host display scale even when Playwright emulates a page DPR of one.
 				args: [
 					"--force-device-scale-factor=1",
@@ -328,7 +344,34 @@ class Project {
 		const context = await this.context;
 		const blank = this.blank;
 		this.blank = undefined;
-		this.track(group, blank ?? (await context.newPage()));
+		this.track(group, blank ?? (await (this.fixture ? windowPage(context) : context.newPage())));
+	}
+
+	async popupAction(conversation: string, command: PopupCommand): Promise<Reply> {
+		const tab = this.groups.get(conversation)?.active;
+		if (!this.fixture || this.desktop || !tab) throw new Error("Private browser tab required.");
+		if (command.action === "openPopup") {
+			if (this.popup) throw new Error("Close the existing extension popup first.");
+			if (tab.id !== command.tab || tab.page.url() !== command.url || siteOrigin(command.url) === "about:blank")
+				throw new Error("The page changed. Open the extension again.");
+			// Always pause before attaching, including collaborative mode.
+			this.control.pause();
+			this.touch();
+			this.popup = new Popup(tab.page, this.fixture, (failed) => {
+				this.popup = undefined;
+				// Don't keep a loaded extension or a rejected close promise in the project.
+				if (failed && !this.closing) void this.closeContext().catch(() => {});
+			});
+			await this.popup.ready;
+		} else if (this.popup?.page === tab.page && this.control.controller.signal.aborted) {
+			await this.popup.input(command);
+		}
+		return {};
+	}
+
+	popupFor(conversation: string, tab?: string) {
+		const active = this.groups.get(conversation)?.active;
+		if (active && (tab === undefined || active.id === tab) && this.popup?.page === active.page) return this.popup;
 	}
 
 	private async state(group: Group, since?: number, watch = false): Promise<BrowserState> {
@@ -395,6 +438,7 @@ class Project {
 		)
 			this.control.pause();
 		if (action === "takeover") return {};
+		if (!poll && this.popup && this.popup.page === group.active?.page) await this.popup.close();
 		if (command.action === "desktop") {
 			const origin = siteOrigin(group.active?.page.url());
 			if (origin !== command.origin) throw new Error("The site changed. Confirm the new site before signing in.");
@@ -489,6 +533,8 @@ export class BrowserEngine {
 		if (command.mode === (grant?.mode ?? "private")) return {};
 		if (command.mode === "authenticated" && !command.confirmSignIns)
 			throw new Error("Confirm sharing this project's sign-ins first.");
+		if (command.mode !== "private" && this.projects.get(project)?.popup)
+			throw new Error("Close the private extension popup before sharing.");
 		if (command.mode !== "private" && this.projects.get(project)?.signingIn)
 			throw new Error("Return to the pane before sharing.");
 		if (command.mode === "private") this.grants.delete(session);
@@ -517,7 +563,9 @@ export class BrowserEngine {
 	private root: string;
 	private chromium: typeof chromium;
 	private idleMs: number;
-	constructor(root: string, browser: typeof chromium, idleMs = idleTimeout) {
+	private readonly fixture?: string;
+	constructor(root: string, browser: typeof chromium, idleMs = idleTimeout, fixture?: string) {
+		this.fixture = fixture;
 		this.root = root;
 		this.chromium = browser;
 		this.idleMs = idleMs;
@@ -525,6 +573,18 @@ export class BrowserEngine {
 	async run(scope: Scope, command: Command, reach?: () => Promise<RemoteHost>, remoteView?: string): Promise<Reply> {
 		if (scope.agent && !Object.hasOwn(parameters, command.action))
 			throw new Error("This action is reserved for the browser owner");
+		const popup = command.action === "openPopup" || "popup" in command;
+		const privateOwner =
+			this.fixture &&
+			scope.session &&
+			!scope.machine &&
+			!scope.locked &&
+			!scope.agent &&
+			!scope.participant &&
+			!scope.grant &&
+			!scope.revokeOnly;
+		if (popup && !privateOwner) throw new Error("Extensions require a private local owner session.");
+		if (scope.machine || scope.locked) this.projects.get(scope.project)?.popupFor(scope.conversation)?.dismiss();
 		const remote = await this.remotes.run(
 			scope,
 			command,
@@ -581,17 +641,41 @@ export class BrowserEngine {
 		if (!project) {
 			// Playwright manages an empty-path profile in a disposable directory.
 			const profile = isolated ? "" : join(this.root, createHash("sha256").update(scope.project).digest("hex"));
-			project = new Project(this.chromium, profile, this.idleMs, this.controlFor(scope));
+			project = new Project(
+				this.chromium,
+				profile,
+				this.idleMs,
+				this.controlFor(scope),
+				undefined,
+				isolated ? undefined : this.fixture,
+			);
 			this.projects.set(key, project);
 		}
+		const toolbar = () =>
+			privateOwner &&
+			!project.signingIn &&
+			![...this.grants.values()].some((entry) => entry.project === scope.project);
 		try {
+			if (popup) {
+				if (!toolbar()) throw new Error("Extensions require a private project profile.");
+				return await project.popupAction(scope.conversation, command);
+			}
 			// A shared project profile reuses cookies, never a private conversation's tabs.
 			const reply = await project.run(
 				grant?.mode === "authenticated" ? { ...scope, conversation: `${grant.id}:${scope.conversation}` } : scope,
 				participant && command.action === "state" ? { ...command, pane: undefined } : command,
 			);
 			if (reply.context && noFiles) reply.context.noSave = true;
-			if (command.action === "state") reply.sharing = sharing;
+			if (command.action === "state") {
+				reply.sharing = sharing;
+				if (reply.state && !reply.state.desktop && toolbar()) {
+					reply.state.toolbar = true;
+					if (reply.state.control === "human")
+						reply.state.popup = project
+							.popupFor(scope.conversation, reply.state.active)
+							?.watch(command.popupSince);
+				}
+			}
 			return reply;
 		} finally {
 			checkGrant();

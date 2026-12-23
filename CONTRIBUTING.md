@@ -37,6 +37,21 @@ Run `node test/popup/routing.ts`. Each case starts a fresh disposable persistent
 
 These probes rely on a known popup URL, experimental Chromium extension commands and non-flat CDP sessions. Separate windows do not isolate extension permissions or profile data. The probes do not establish safe routing for arbitrary extensions or enable extensions in the plugin.
 
+### Try the private toolbar in disposable Pi Roam
+
+This branch is an experiment, not an extension manager. The normal server doesn't supply an extension directory and rejects popup commands. Only `test/popup/trial.ts` injects the synthetic fixture path into a temporary copy of the server. No user extension, desktop capture, real clipboard or live Pi instance is needed.
+
+```sh
+node --import @earendil-works/pi-roam/v1/testing/register --test test/popup/toolbar.ts
+node --import @earendil-works/pi-roam/v1/testing/register --test --test-name-pattern='private extension popup' test/e2e.ts
+```
+
+Set `POPUP_SCREENSHOT` to a new PNG path on the second command to capture the synthetic pane with its address hidden. The test opens two private sessions in one project at the same loopback URL, clicks **Popup probe** beside the address, types a note and clicks Apply in the native popup stream. Verify the title changes only in the intended conversation. The title is page content and will be visible to Pi after Resume.
+
+- The trial opens each pane-created tab in a separate window of one sandboxed persistent Chromium context. This fixes neither `lastFocusedWindow` nor arbitrary extensions. The fixture uses `currentWindow` and caches one tab ID. The server checks its window and index against the active tab target before streaming. Site-created windows and tabs still follow Chromium's normal behavior.
+- Opening always pauses Pi across the project, even in collaborative mode. One action at a time; it requires a private local owner session and no project browser grants. Popup JPEGs ride the pane's existing state poll, not a second request loop. Input is limited to clicks, simple typing and navigation keys. This is not a general keyboard, IME or native menu bridge.
+- Escape, an outside click, switching tabs, navigation, Resume and losing the viewer dismiss the popup. Unwatched streams expire after three seconds. The trial uninstalls the fixture rather than relying on dismissal to revoke `activeTab`. A failed uninstall closes the project context. Dismissal alone never resumes Pi. The profile and fixture are disposable; crash recovery and arbitrary extension permissions are out of scope.
+
 ## Publish a release
 
 Keep `package.json`, `package-lock.json`, `plugin.json` and the changelog on the same version. Run the checks above and inspect `npm pack --dry-run --ignore-scripts`. Publish a GitHub Release tagged `v<version>` from a commit on `main`. Mark a prerelease version such as `v1.2.0-rc.1` as a GitHub prerelease. Stable releases publish to npm’s `latest` tag; prereleases use `next`. Drafts and tag pushes alone do not publish.

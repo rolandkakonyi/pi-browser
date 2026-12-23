@@ -27,10 +27,10 @@ export function useBrowser(request: Run) {
 	// Piggyback the latest measurement on the next poll. Layout isn't a user action:
 	// it must neither take over from the agent nor extend the idle timeout.
 	const pendingSize = useRef<Viewport | undefined>(undefined);
-	const poll = useEffectEvent((since?: number) => {
+	const poll = useEffectEvent((since?: number, popupSince?: number) => {
 		const size = pendingSize.current;
 		pendingSize.current = undefined;
-		return request({ action: "state", since, pane: size });
+		return request({ action: "state", since, popupSince, pane: size });
 	});
 	const wake = useRef<() => void>(undefined);
 	useEffect(() => {
@@ -55,7 +55,7 @@ export function useBrowser(request: Run) {
 			let interval = 250;
 			if (!document.hidden && pane.current?.checkVisibility?.() !== false) {
 				try {
-					const reply = await poll(previous?.revision);
+					const reply = await poll(previous?.revision, previous?.popup?.revision);
 					if (closed) return;
 					setConnectionError("");
 					setInstallation(reply.installation);
@@ -72,7 +72,14 @@ export function useBrowser(request: Run) {
 						interaction.current++;
 					human.current = next?.control === "human";
 					if (next?.active) {
-						if (next.frame || next.active !== previous?.active) boost();
+						if (next.frame || next.popup?.jpeg || next.active !== previous?.active) boost();
+						if (
+							next.popup &&
+							!next.popup.jpeg &&
+							previous?.popup?.id === next.popup.id &&
+							next.popup.revision === previous.popup.revision
+						)
+							next.popup.jpeg = previous.popup.jpeg;
 						interval = performance.now() < activeUntil ? 1000 / 30 : 200;
 						if (
 							next.frame === undefined &&
@@ -156,6 +163,7 @@ export function useBrowser(request: Run) {
 					command.action === "takeover" ||
 					(command.action !== "resume" &&
 						command.action !== "collaborate" &&
+						!("popup" in command) &&
 						!state?.collaborative &&
 						!human.current)
 				) {

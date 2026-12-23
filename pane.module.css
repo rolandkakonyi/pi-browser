@@ -91,7 +91,17 @@
 	gap: 4px;
 }
 .bar {
+	position: relative;
 	border-block: 1px solid var(--line);
+}
+.popup {
+	position: absolute;
+	z-index: 2;
+	top: 100%;
+	right: 6px;
+	max-width: calc(100% - 12px);
+	border-radius: 8px;
+	box-shadow: 0 4px 20px #0004;
 }
 .bar input {
 	min-width: 0;
