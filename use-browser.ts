@@ -15,6 +15,8 @@ export function useBrowser(run: Run) {
 	const human = useRef(false);
 	// A clipboard permission prompt can outlive a tab, a navigation or even Resume.
 	const interaction = useRef(0);
+	const [sharing, setSharing] = useState<Reply["sharing"]>();
+	const [canInstall, setCanInstall] = useState(true);
 	const [installation, setInstallation] = useState<string>();
 	const [installing, setInstalling] = useState(false);
 	const [error, setError] = useState("");
@@ -54,6 +56,8 @@ export function useBrowser(run: Run) {
 					if (closed) return;
 					setConnectionError("");
 					setInstallation(reply.installation);
+					setSharing(reply.sharing);
+					setCanInstall(reply.canInstall !== false);
 					let next = reply.state;
 					if (
 						previous &&
@@ -81,6 +85,8 @@ export function useBrowser(run: Run) {
 					interaction.current++;
 					previous = undefined;
 					setState(undefined);
+					setSharing(undefined);
+					setInstallation(undefined);
 					setConnectionError(String(reason));
 				}
 			}
@@ -160,5 +166,19 @@ export function useBrowser(run: Run) {
 			.catch((reason) => (failed ? failed(reason) : setError(String(reason))));
 	};
 	const clip = clipboard(act, setError, () => interaction.current);
-	return { pane, pendingSize, state, installation, installing, install, act, clip, error, setError, connectionError };
+	return {
+		pane,
+		pendingSize,
+		state,
+		sharing,
+		canInstall,
+		installation,
+		installing,
+		install,
+		act,
+		clip,
+		error,
+		setError,
+		connectionError,
+	};
 }

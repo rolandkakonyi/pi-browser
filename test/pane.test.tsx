@@ -476,6 +476,27 @@ it("confirms desktop sign-in, hides the page until quit and requires a separate 
 	await page.screen.findByText("Ready");
 });
 
+it("shows only the sharing form before an owner opts into a shared session", async () => {
+	const commands: Command[] = [];
+	page.render(
+		<BrowserPane
+			run={async (command) => {
+				if (command.action === "state")
+					return { sharing: { mode: "private", locked: true, owner: true, files: true } };
+				commands.push(command);
+				return {};
+			}}
+			send={async () => {}}
+		/>,
+	);
+	await click("Browser sharing");
+	assert.equal(page.screen.queryByRole("application"), null);
+	assert.equal(page.screen.queryByLabelText("Address"), null);
+	await page.user.click(page.screen.getByRole("radio", { name: "Shared, isolated" }));
+	await click("Apply sharing");
+	assert.deepEqual(commands, [{ action: "share", mode: "isolated" }]);
+});
+
 it("offers a one-click install then opens the first tab", async () => {
 	let installed = false;
 	page.render(

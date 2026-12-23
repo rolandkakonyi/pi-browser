@@ -14,6 +14,7 @@ import { type KeyboardEvent, type RefObject, useEffect, useRef, useState } from 
 import styles from "./pane.module.css";
 import { type Annotation, type BrowserState, type DesktopState, type Panel, siteOrigin } from "./protocol.ts";
 import { bounds, Screen } from "./screen.tsx";
+import { BrowserSharing } from "./sharing.tsx";
 import { type Action, activeUrl, type Run, useBrowser } from "./use-browser.ts";
 
 type BrowserProps = { run: Run; send: (annotations: Annotation[], message: string) => Promise<void> };
@@ -368,8 +369,31 @@ function Pin({
 }
 
 export function BrowserPane({ run, send }: BrowserProps) {
-	const { pane, pendingSize, state, installation, installing, install, act, clip, error, setError, connectionError } =
-		useBrowser(run);
+	const browser = useBrowser(run);
+	// A sharing boundary must not carry over private notes, menu targets or form drafts.
+	return (
+		<Pane key={browser.sharing?.locked ? "locked" : browser.sharing?.mode} browser={browser} run={run} send={send} />
+	);
+}
+
+function Pane({ browser, run, send }: BrowserProps & { browser: ReturnType<typeof useBrowser> }) {
+	const {
+		pane,
+		pendingSize,
+		state,
+		sharing,
+		canInstall,
+		installation,
+		installing,
+		install,
+		act,
+		clip,
+		error,
+		setError,
+		connectionError,
+	} = browser;
+	const owner = sharing?.owner !== false;
+	const sharingControl = sharing && <BrowserSharing sharing={sharing} run={run} fail={setError} />;
 	const [tool, setTool] = useState<Tool>();
 	const [output, setOutput] = useState<{ tab: string; tool: Tool; text: string }>();
 	const active = state?.active ?? "";
@@ -467,8 +491,15 @@ export function BrowserPane({ run, send }: BrowserProps) {
 			{!state ? (
 				<div className={styles.empty}>
 					<ComputerIcon size={28} />
-					<span>{connectionError || installation || "Starting browser…"}</span>
-					{installation !== undefined && (
+					{sharing?.locked ? (
+						<>
+							<span>This session has other members. Choose a shared browser to get started.</span>
+							{sharingControl}
+						</>
+					) : (
+						<span>{connectionError || installation || "Starting browser…"}</span>
+					)}
+					{canInstall && installation !== undefined && (
 						<button className={styles.primary} type="button" disabled={installing} onClick={install}>
 							{installing ? "Installing…" : "Install Chromium"}
 						</button>
@@ -484,6 +515,7 @@ export function BrowserPane({ run, send }: BrowserProps) {
 							type="button"
 							title="Responsive mode"
 							aria-label="Responsive mode"
+							disabled={!owner}
 							aria-pressed={responsive}
 							onClick={() => {
 								setResponsive(!responsive);
@@ -514,6 +546,7 @@ export function BrowserPane({ run, send }: BrowserProps) {
 						<button
 							type="button"
 							title="File transfer"
+							disabled={sharing?.files === false}
 							aria-label="File transfer"
 							aria-pressed={tool === "files"}
 							onClick={() => open(tool === "files" ? undefined : "files")}
@@ -533,7 +566,7 @@ export function BrowserPane({ run, send }: BrowserProps) {
 							type="button"
 							aria-pressed={tool === "desktop"}
 							title="Manual sign-in on the server desktop"
-							disabled={!!draft || sending}
+							disabled={!!draft || sending || (sharing && sharing.mode !== "private")}
 							onClick={() => open(tool === "desktop" ? undefined : "desktop")}
 						>
 							Sign in
@@ -552,7 +585,7 @@ export function BrowserPane({ run, send }: BrowserProps) {
 							url={activeUrl(state)}
 							frame={state.frame}
 							viewport={state.viewport}
-							pendingSize={state.fitPane && !showNotes ? pendingSize : undefined}
+							pendingSize={owner && state.fitPane && !showNotes ? pendingSize : undefined}
 							mode={showNotes ? "annotate" : tool === "elements" ? "inspect" : undefined}
 							action={interact}
 							run={run}
@@ -673,28 +706,35 @@ export function BrowserPane({ run, send }: BrowserProps) {
 					<div className={styles.status} data-control={state.control}>
 						<span>
 							{human
-								? "You have control · Pi paused"
+								? sharing && sharing.mode !== "private"
+									? "Pi paused"
+									: "You have control · Pi paused"
 								: state.control === "agent"
 									? "Pi is controlling this browser"
 									: "Ready"}
 						</span>
-						<select
-							aria-label="Pi control"
-							title="Automatic takeover pauses Pi when you interact. In collaborative mode, pause Pi yourself before entering private data."
-							value={state.collaborative ? "together" : "auto"}
-							onChange={(e) => act({ action: "collaborate", enabled: e.target.value === "together" })}
-						>
-							<option value="auto">Auto takeover</option>
-							<option value="together">Collaborative</option>
-						</select>
-						{human ? (
-							<button
-								type="button"
-								className={styles.primary}
-								onClick={() => act({ action: "resume" }, () => open())}
+						{sharingControl}
+						{owner && (
+							<select
+								aria-label="Pi control"
+								title="Automatic takeover pauses Pi when you interact. In collaborative mode, pause Pi yourself before entering private data."
+								value={state.collaborative ? "together" : "auto"}
+								onChange={(e) => act({ action: "collaborate", enabled: e.target.value === "together" })}
 							>
-								Resume
-							</button>
+								<option value="auto">Auto takeover</option>
+								<option value="together">Collaborative</option>
+							</select>
+						)}
+						{human ? (
+							owner && (
+								<button
+									type="button"
+									className={styles.primary}
+									onClick={() => act({ action: "resume" }, () => open())}
+								>
+									Resume
+								</button>
+							)
 						) : (
 							<button type="button" onClick={() => act({ action: "takeover" })}>
 								{state.collaborative ? "Pause Pi" : "Take over"}

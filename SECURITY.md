@@ -8,11 +8,11 @@ Do not attach real credentials, profiles, sign-in links, session transcripts or 
 
 ## What the plugin protects
 
-- **Session access.** The server checks the owner or the session's own worker, conversation membership, effective access to the session and agent, and a working folder on This device. A shared session must not gain browser access.
+- **Session access.** Private mode requires an owner-only session. Only the owner may enable sharing per session. The server checks session and conversation membership, message permission for participants, the session's own worker and a working folder on This device. An isolated shared browser uses temporary site storage, not the project's sign-ins. Only share with people you trust to access sites on the server's network. Pausing Pi does not block participants.
 - **Profiles and tabs.** Chromium runs on the Pi Roam server with its sandbox enabled. Projects have separate profiles. Conversations in the same project have separate tabs but intentionally share cookies and site storage.
 - **Human control.** By default, interaction takes over automatically. In opt-in collaborative mode, choose **Pause Pi** before entering private data. Takeover blocks agent browser calls across the project until the owner resumes. Results still in flight must not reach the agent during takeover. The plugin discards private diagnostics on resume.
 - **Manual sign-in.** Only the owner can start the desktop browser. It uses the project profile without a debugging connection. The pane receives only process status, not frames, keystrokes or diagnostics. Quitting the window and returning to the pane do not resume agent access.
-- **File transfers.** Plugin uploads use regular files inside the working folder. Plugin downloads require an existing destination directory inside it and must not overwrite existing files. The standalone desktop browser’s native file dialogs and downloads are outside these controls.
+- **File transfers.** The pane requires hands-on machine access. Shared-session workers cannot transfer files. Plugin uploads use regular files inside the working folder. Plugin downloads require an existing destination directory inside it and must not overwrite existing files. The standalone desktop browser’s native file dialogs and downloads are outside these controls.
 
 Please report violations of these boundaries, including unexpected access to another conversation's tabs or private diagnostic data.
 

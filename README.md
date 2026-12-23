@@ -16,7 +16,7 @@ npm:pi-roam-browser
 
 To follow the development branch instead, use `git:github.com/rolandkakonyi/pi-roam-browser@main`.
 
-Open an owner-only session with a working folder on **This device**, then choose **+ → Browser**. Select **Install Chromium** if prompted. The plugin downloads Playwright's matching Chromium build on the Pi Roam server. It doesn't use your personal Chrome profile.
+Open a session with a working folder on **This device**, then choose **+ → Browser**. Select **Install Chromium** if prompted. The plugin downloads Playwright's matching Chromium build on the Pi Roam server. It doesn't use your personal Chrome profile.
 
 - **Requirements:** Pi Roam 1.10 or later in the 1.x series, network access for installation, and a host that supports sandboxed Chromium. For Linux setup, see [Contributing](CONTRIBUTING.md#run-locally).
 - **Updates:** To pin a release, use `npm:pi-roam-browser@0.1.1` or replace `@main` in the Git source with a [published tag](https://github.com/rolandkakonyi/pi-roam-browser/releases). Install only sources you trust: plugin code runs on the server.
@@ -32,6 +32,15 @@ Pi's browser tools open the pane without moving focus out of chat. You can also 
 - **Give feedback.** Select **Annotate**, click an element or drag over a region, and save a comment. Edit or remove numbered comments before **Send to Pi**. Send drafts before closing the pane or switching conversations.
 - **Inspect the page.** Open **Developer tools** for console messages, errors, network summaries or element inspection. Refresh to see new entries. Network summaries include URLs, not response bodies.
 - **Transfer files.** Enter a Playwright selector and a project-relative path. Upload a regular file or save a download to a new file in an existing directory inside the working folder.
+
+### Share a session browser
+
+Use the **Private** button in the browser footer to choose who can browse. Only the owner can change sharing. The setting applies to this session, not every session in the project, and resets to private on plugin restart.
+
+- **Private** (default) requires an owner-only session. If the session has other members, only its owner can open the sharing form. No private tabs are streamed.
+- **Shared, isolated** opens a temporary profile for this session. Participants and editors can browse with you and Pi. Viewers cannot. Project sign-ins and private tabs stay separate. Switching out of this mode, an idle timeout or a restart discards its site data.
+
+People in the same conversation see the same page. The owner's pane sets the viewport; other screens scale to fit. Participants can pause Pi but only the owner can resume it, change control mode or install Chromium. Pausing Pi does **not** hide anything from other people. Shared browsers do not support desktop sign-in. File transfers require direct machine access; shared-session agents cannot transfer files through this plugin.
 
 ### Browse from the pane
 

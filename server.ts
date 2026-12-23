@@ -46,17 +46,29 @@ export default defineFacet((host) => {
 			const things = self.get(Things, {});
 			return {
 				run: async ({ conversation, command }, ctx) => {
-					const scope = await browserScope(things, session, conversation, ctx);
-					if (!engine) throw invalid("args", "Browser is not ready");
+					const current = engine;
+					if (!current) throw invalid("args", "Browser is not ready");
+					const scope = await browserScope(
+						things,
+						session,
+						conversation,
+						ctx,
+						current.grantFor(session),
+						command.action === "state" || command.action === "share",
+					);
 					try {
 						if (command.action === "install") {
-							if (scope.agent) throw new Error("Only the owner can install Chromium.");
+							if (scope.agent || scope.participant) throw new Error("Only the owner can install Chromium.");
 							installer.start();
 							return answer({ installation: installer.required });
 						}
 						const installation = installer.required;
-						if (installation) return answer({ installation });
-						return answer(await engine.run(scope, command));
+						if (installation && command.action !== "share")
+							return answer({
+								installation: scope.participant ? "Ask the owner to install Chromium." : installation,
+								canInstall: !scope.participant,
+							});
+						return answer(await current.run(scope, command));
 					} catch (error) {
 						if (isChordError(error)) throw error;
 						const reason = error instanceof Error ? error.message : "Browser action failed";

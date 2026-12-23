@@ -53,6 +53,11 @@ it("binds access to the owner's session and checks effective sharing on each cal
 	const scope = (principal: PiRoamPrincipal, at: SessionId = session, conversation = ROOT_CONVERSATION) =>
 		server.host.root((ctx) => browserScope(things, at, conversation, ctx), context, { principal });
 	const expected = {
+		session,
+		grant: undefined,
+		locked: false,
+		participant: false,
+		noFiles: false,
 		project: project.workspace,
 		folder: server.home,
 		conversation: `${session}:${ROOT_CONVERSATION}`,
@@ -106,4 +111,17 @@ it("binds access to the owner's session and checks effective sharing on each cal
 	assert.equal((await scope(user, privateSession)).project, project.workspace);
 	await person(server, { name: "Editor", in: [privateSession] }, context);
 	await assert.rejects(scope(user, privateSession), denied);
+	const grant = { id: "test", mode: "isolated", project: project.workspace } as const;
+	const access = (principal: PiRoamPrincipal, share?: typeof grant) =>
+		server.host.root((ctx) => browserScope(things, session, ROOT_CONVERSATION, ctx, share, true), context, {
+			principal,
+		});
+	assert.equal((await access(user)).locked, true);
+	await assert.rejects(access(worker), denied);
+	await assert.rejects(access(guest, grant), denied);
+	const participant = await person(server, { name: "Participant", in: [session], role: "participant" }, context);
+	await assert.rejects(access(participant), denied);
+	assert.deepEqual(await access(participant, grant), { ...expected, grant, participant: true, noFiles: true });
+	assert.equal((await access(worker, grant)).noFiles, true);
+	assert.equal((await access(user, grant)).noFiles, false);
 });

@@ -114,7 +114,7 @@ function Connected({ session, conversation }: { session: SessionId; conversation
 		if (!Attacher || upload.kind !== "attach")
 			throw new Error(upload.kind === "none" ? upload.why : "File attachments are not available.");
 		// Recheck the session before sharing captured content. A share may have changed since capture.
-		await run({ action: "state" });
+		if (!(await run({ action: "state" })).state) throw new Error("Browser access changed.");
 		const parts = await feedback(annotations, message, upload.attach);
 		const result = await submit.run((ctx) => channel.submit({ parts, whenBusy: "steer", requestId: uuidv7() }, ctx));
 		if (result.kind !== "done")

@@ -4,6 +4,7 @@
 
 ### Added
 
+- Owner-managed session sharing with temporary isolated profiles for participants, separate from project sign-ins.
 - Optional collaborative control per conversation, with an explicit project-wide Pause Pi button.
 - Touch gestures for tapping, scrolling, selecting and zooming in the pane.
 - Context menus for pages, links, images and text, including PNG copy and save, Inspect and Annotate.

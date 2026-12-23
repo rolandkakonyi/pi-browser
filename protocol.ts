@@ -1,6 +1,20 @@
 import { bool, int, lit, num, obj, oneOf, opt, type Static, str, union } from "@earendil-works/pi-roam/v1";
 
-export type Scope = { project: string; conversation: string; folder: string; agent: boolean };
+const sharingMode = oneOf("private", "isolated");
+export type SharingMode = Static<typeof sharingMode>;
+export type Sharing = { mode: SharingMode; owner: boolean; files: boolean; locked?: boolean };
+export type Grant = { id: string; project: string; mode: Exclude<SharingMode, "private"> };
+export type Scope = {
+	project: string;
+	conversation: string;
+	folder: string;
+	agent: boolean;
+	session?: string;
+	grant?: Grant;
+	participant?: boolean;
+	noFiles?: boolean;
+	locked?: boolean;
+};
 export type Point = { x: number; y: number };
 export type Viewport = { width: number; height: number };
 export type Region = Point & Viewport;
@@ -61,6 +75,7 @@ export const parameters = {
 export const Command = union([
 	obj({ action: lit("state"), since: opt(int()), pane: opt(obj(parameters.resize)) }),
 	obj({ action: oneOf("install", "takeover", "resume", "fit", "returnToPane") }),
+	obj({ action: lit("share"), mode: sharingMode }),
 	obj({ action: lit("collaborate"), enabled: bool() }),
 	obj({ action: lit("desktop"), origin: url }),
 	obj({ action: lit("context"), ...position }),
@@ -112,6 +127,7 @@ export type BrowserState = {
 	frame?: Uint8Array<ArrayBuffer>;
 };
 export type Reply = {
+	sharing?: Sharing;
 	state?: BrowserState;
 	context?: PageContext;
 	link?: string;
@@ -121,4 +137,5 @@ export type Reply = {
 	annotation?: Annotation;
 	screenshot?: string;
 	installation?: string;
+	canInstall?: boolean;
 };

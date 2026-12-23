@@ -241,6 +241,27 @@
 .status {
 	flex-wrap: wrap;
 }
+.sharing {
+	min-width: 0;
+	box-sizing: border-box;
+	border: none;
+	width: 100%;
+	color: var(--semantic-color-text-primary);
+	padding: 6px;
+}
+.sharing label {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.sharing input[type="radio"] {
+	min-width: 0;
+	flex: none;
+}
+.sharing p {
+	margin: 4px 0;
+	overflow-wrap: anywhere;
+}
 .status span {
 	margin-inline-end: auto;
 }

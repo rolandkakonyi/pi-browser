@@ -6,6 +6,7 @@ import { Desktop } from "./desktop.ts";
 import {
 	type BrowserState,
 	type Command,
+	type Grant,
 	type Point,
 	parameters,
 	type Reply,
@@ -120,6 +121,27 @@ class Tab {
 
 type Group = { collaborative?: boolean; tabs: Tab[]; active?: Tab; opening?: Promise<void>; agents: number };
 
+// All profiles in a project share the pause, including isolated session browsers.
+class ProjectControl {
+	readonly profiles = new Set<Project>();
+	controller = new AbortController();
+	private pauseVersion = 0;
+
+	pause() {
+		this.pauseVersion++;
+		this.controller.abort(new Error("Browser under human control. Wait for the owner to resume."));
+	}
+
+	async resume() {
+		if (!this.controller.signal.aborted) return;
+		const version = this.pauseVersion;
+		if (Array.from(this.profiles).some((profile) => profile.signingIn))
+			throw new Error("Quit desktop Chromium and return to the pane before continuing.");
+		await Promise.all(Array.from(this.profiles, (profile) => profile.clearPrivate()));
+		if (version === this.pauseVersion) this.controller = new AbortController();
+	}
+}
+
 // A persistent Chromium profile can only be opened once. Conversations have
 // independent tab groups, but share authentication and the human takeover gate.
 class Project {
@@ -129,16 +151,31 @@ class Project {
 	private timer?: NodeJS.Timeout;
 	private closing?: Promise<void>;
 	private expired = false;
-	private access = new AbortController();
+	private readonly control: ProjectControl;
 	private desktop?: Desktop;
 	private readonly chromium: typeof chromium;
 	private readonly profile: string;
 	private readonly idleMs: number;
 
-	constructor(browser: typeof chromium, profile: string, idleMs: number) {
+	constructor(browser: typeof chromium, profile: string, idleMs: number, control: ProjectControl) {
+		this.control = control;
+		control.profiles.add(this);
 		this.chromium = browser;
 		this.profile = profile;
 		this.idleMs = idleMs;
+	}
+
+	get signingIn() {
+		return !!this.desktop;
+	}
+
+	async clearPrivate() {
+		const tabs = [...this.groups.values()].flatMap((group) => group.tabs);
+		await Promise.all(tabs.map((tab) => tab.page.evaluate(() => performance.clearResourceTimings()).catch(() => {})));
+		for (const tab of tabs) {
+			tab.stop();
+			tab.logs.clearPrivate();
+		}
 	}
 
 	private touch() {
@@ -173,7 +210,7 @@ class Project {
 	}
 
 	private track(group: Group, page: Page) {
-		const tab = new Tab(page, () => this.access.signal.aborted);
+		const tab = new Tab(page, () => this.control.controller.signal.aborted);
 		group.tabs.push(tab);
 		group.active = tab;
 		page.on("popup", (popup) => this.track(group, popup));
@@ -225,7 +262,7 @@ class Project {
 			active: active?.id ?? "",
 			fitPane: active?.fitPane ?? true,
 			viewport: active?.page.viewportSize() ?? viewport,
-			control: this.access.signal.aborted ? "human" : group.agents ? "agent" : "idle",
+			control: this.control.controller.signal.aborted ? "human" : group.agents ? "agent" : "idle",
 			revision: active?.revision ?? 0,
 			scroll: active?.scroll,
 			frame: watch && active?.revision !== since ? active?.frame : undefined,
@@ -238,7 +275,7 @@ class Project {
 		// Only actions with an agent tool schema are available to a session worker.
 		if (agent && !Object.hasOwn(parameters, action)) throw new Error("This action is reserved for the browser owner");
 		if (this.closing) await this.closing;
-		const signal = agent ? this.access.signal : undefined;
+		const signal = agent ? this.control.controller.signal : undefined;
 		signal?.throwIfAborted();
 		if (this.desktop) {
 			const { state, origin, conversation: owner } = this.desktop;
@@ -253,19 +290,7 @@ class Project {
 		const poll = !agent && (action === "state" || action === "diagnostics" || action === "link");
 		if (!poll) this.touch();
 		if (action === "resume") {
-			if (this.access.signal.aborted) {
-				const tabs = [...this.groups.values()].flatMap((group) => group.tabs);
-				await Promise.all(
-					tabs.map((tab) => tab.page.evaluate(() => performance.clearResourceTimings()).catch(() => {})),
-				);
-				for (const group of this.groups.values()) {
-					for (const tab of group.tabs) {
-						tab.stop();
-						tab.logs.clearPrivate();
-					}
-				}
-				if (!this.desktop) this.access = new AbortController();
-			}
+			await this.control.resume();
 			return {};
 		}
 		const group: Group = this.groups.get(conversation) ?? { tabs: [], agents: 0 };
@@ -280,7 +305,7 @@ class Project {
 			action !== "tabs" &&
 			(!group.collaborative || action === "takeover" || action === "desktop")
 		)
-			this.access.abort(new Error("Browser under human control. Wait for the owner to resume."));
+			this.control.pause();
 		if (action === "takeover") return {};
 		if (command.action === "desktop") {
 			const origin = siteOrigin(group.active?.page.url());
@@ -354,6 +379,39 @@ class Project {
 
 export class BrowserEngine {
 	private projects = new Map<string, Project>();
+	private grants = new Map<string, Grant>();
+
+	grantFor(session: string) {
+		return this.grants.get(session);
+	}
+
+	private async share(scope: Scope, command: Extract<Command, { action: "share" }>): Promise<Reply> {
+		const { session, project, grant } = scope;
+		if (!session || scope.agent || scope.participant) throw new Error("Only the owner can change browser sharing.");
+		if (command.mode === (grant?.mode ?? "private")) return {};
+		if (this.projects.get(project)?.signingIn) throw new Error("Return to the pane before sharing.");
+		if (command.mode === "private") this.grants.delete(session);
+		else this.grants.set(session, { id: randomUUID(), project, mode: command.mode });
+		if (grant) {
+			const isolated = this.projects.get(grant.id);
+			this.projects.delete(grant.id);
+			if (isolated) {
+				this.controlFor(scope).profiles.delete(isolated);
+				await isolated.close();
+			}
+		}
+		return {};
+	}
+	private controls = new Map<string, ProjectControl>();
+
+	private controlFor(scope: Scope) {
+		let control = this.controls.get(scope.project);
+		if (!control) {
+			control = new ProjectControl();
+			this.controls.set(scope.project, control);
+		}
+		return control;
+	}
 	private root: string;
 	private chromium: typeof chromium;
 	private idleMs: number;
@@ -363,16 +421,51 @@ export class BrowserEngine {
 		this.idleMs = idleMs;
 	}
 	async run(scope: Scope, command: Command): Promise<Reply> {
-		let project = this.projects.get(scope.project);
-		if (!project) {
-			const profile = join(this.root, createHash("sha256").update(scope.project).digest("hex"));
-			project = new Project(this.chromium, profile, this.idleMs);
-			this.projects.set(scope.project, project);
+		const { grant, session, locked, participant, noFiles } = scope;
+		const checkGrant = () => {
+			if (session && grant !== this.grantFor(session)) throw new Error("Browser sharing changed.");
+		};
+		checkGrant();
+		if (command.action === "share") return this.share(scope, command);
+		const sharing = {
+			mode: grant?.mode ?? ("private" as const),
+			owner: !participant && !scope.agent,
+			files: !noFiles,
+			locked,
+		};
+		if (locked) {
+			if (command.action === "state" && sharing.owner) return { sharing };
+			throw new Error("Choose a shared browser first.");
 		}
-		return project.run(scope, command);
+		if (participant && ["resume", "collaborate", "evaluate", "resize", "fit", "install"].includes(command.action))
+			throw new Error("Only the owner can perform this action.");
+		if (grant && ["desktop", "returnToPane"].includes(command.action))
+			throw new Error("Desktop sign-in requires a private browser.");
+		if (noFiles && ["saveImage", "upload", "download"].includes(command.action))
+			throw new Error("File transfer requires hands-on access to This device.");
+		const key = grant?.id ?? scope.project;
+		let project = this.projects.get(key);
+		if (!project) {
+			// Playwright manages an empty-path profile in a disposable directory.
+			const profile = grant ? "" : join(this.root, createHash("sha256").update(scope.project).digest("hex"));
+			project = new Project(this.chromium, profile, this.idleMs, this.controlFor(scope));
+			this.projects.set(key, project);
+		}
+		try {
+			const reply = await project.run(
+				scope,
+				participant && command.action === "state" ? { ...command, pane: undefined } : command,
+			);
+			if (command.action === "state") reply.sharing = sharing;
+			return reply;
+		} finally {
+			checkGrant();
+		}
 	}
 	async close() {
 		await Promise.all([...this.projects.values()].map((project) => project.close()));
 		this.projects.clear();
+		this.controls.clear();
+		this.grants.clear();
 	}
 }

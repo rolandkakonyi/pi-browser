@@ -257,6 +257,42 @@ test("project authentication persists, tabs are conversation-scoped and other pr
 	await assert.rejects(run({ action: "navigate", url: "file:///etc/hosts" }), /HTTP/);
 });
 
+test("isolated sharing starts fresh, restricts participants and revokes their access", async (t) => {
+	const { engine, run, human, state, evaluate, url } = await fixture(t);
+	await run({ action: "navigate", url });
+	await evaluate('localStorage.private="owner"');
+	const privateTab = (await state()).active;
+	const owner = { session: "session", agent: false };
+	await run({ action: "share", mode: "isolated" }, owner);
+	const grant = engine.grantFor("session")!;
+	const member = { ...owner, grant, participant: true, noFiles: true };
+	const shared = { ...owner, grant };
+	const agent = { ...shared, agent: true };
+	await run({ action: "navigate", url }, agent);
+	assert.equal((await run({ action: "evaluate", script: "localStorage.private" }, agent)).result, undefined);
+	const tab = (await run({ action: "state", pane: { width: 536, height: 619 } }, shared)).state!;
+	assert.notEqual(tab.active, privateTab);
+	const viewed = (await run({ action: "state", pane: { width: 633, height: 211 } }, member)).state!;
+	assert.equal(viewed.active, tab.active);
+	assert.deepEqual(viewed.viewport, tab.viewport);
+	await run({ action: "mouse", event: "click", x: 20, y: 20 }, member);
+	await assert.rejects(run({ action: "tabs" }), /human control/);
+	await assert.rejects(run({ action: "resume" }, member), /Only the owner/);
+	await assert.rejects(run({ action: "share", mode: "private" }, member), /Only the owner/);
+	await assert.rejects(run({ action: "collaborate", enabled: true }, member), /Only the owner/);
+	await assert.rejects(run({ action: "desktop", origin: url }, member), /private browser/);
+	await assert.rejects(run({ action: "saveImage", x: 1, y: 1, path: "out" }, member), /hands-on/);
+	await human({ action: "resume" });
+	assert.equal(
+		(await run({ action: "evaluate", script: "document.querySelector('button').textContent" }, agent)).result,
+		"Done",
+	);
+	await run({ action: "share", mode: "private" }, shared);
+	await assert.rejects(run({ action: "state" }, member), /sharing changed/);
+	assert.equal(await evaluate("localStorage.private"), "owner");
+	assert.equal((await state()).active, privateTab);
+});
+
 test("collaboration is opt-in per conversation, never resumes Pi and honors project pauses", async (t) => {
 	const { run, human, url, evaluate, state } = await fixture(t);
 	await run({ action: "navigate", url });
