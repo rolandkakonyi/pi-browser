@@ -28,6 +28,7 @@ Open an owner-only session with a working folder on **This device**, then choose
 Pi's browser tools open the pane without moving focus out of chat. You can also enter an HTTP(S) URL yourself. `localhost` means the machine running Pi Roam.
 
 - **Take control.** Click **Take over** or interact with the page. Pi's browser tools pause across the project until you click **Resume**. Closing the pane or sending feedback does not resume control.
+- **Work alongside Pi.** Switch **Auto takeover** to **Collaborative** to let Pi continue as you interact in this conversation. Use **Pause Pi** before entering anything private. Changing modes never resumes Pi. The mode resets when the browser closes.
 - **Give feedback.** Select **Annotate**, click an element or drag over a region, and save a comment. Edit or remove numbered comments before **Send to Pi**. Send drafts before closing the pane or switching conversations.
 - **Inspect the page.** Open **Developer tools** for console messages, errors, network summaries or element inspection. Refresh to see new entries. Network summaries include URLs, not response bodies.
 - **Transfer files.** Enter a Playwright selector and a project-relative path. Upload a regular file or save a download to a new file in an existing directory inside the working folder.

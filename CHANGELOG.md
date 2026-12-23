@@ -4,6 +4,7 @@
 
 ### Added
 
+- Optional collaborative control per conversation, with an explicit project-wide Pause Pi button.
 - Context menus for pages, links, images and text, including PNG copy and save, Inspect and Annotate.
 - Plain-text clipboard actions, multi-click selection, keyboard shortcuts and Find in page.
 - Link destination previews, modified and middle clicks to open tabs, and mouse history buttons.

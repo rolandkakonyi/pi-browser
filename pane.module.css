@@ -236,6 +236,12 @@
 	color: var(--muted);
 	padding-inline: 10px;
 }
+.status {
+	flex-wrap: wrap;
+}
+.status span {
+	margin-inline-end: auto;
+}
 .status span::before {
 	display: inline-block;
 	content: "";

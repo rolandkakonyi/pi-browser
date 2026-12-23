@@ -118,7 +118,7 @@ class Tab {
 	}
 }
 
-type Group = { tabs: Tab[]; active?: Tab; opening?: Promise<void>; agents: number };
+type Group = { collaborative?: boolean; tabs: Tab[]; active?: Tab; opening?: Promise<void>; agents: number };
 
 // A persistent Chromium profile can only be opened once. Conversations have
 // independent tab groups, but share authentication and the human takeover gate.
@@ -220,6 +220,7 @@ class Project {
 		);
 		return {
 			desktop: this.desktop?.state,
+			collaborative: !!group.collaborative,
 			tabs,
 			active: active?.id ?? "",
 			fitPane: active?.fitPane ?? true,
@@ -267,10 +268,20 @@ class Project {
 			}
 			return {};
 		}
-		if (!agent && !poll && action !== "tabs")
+		const group: Group = this.groups.get(conversation) ?? { tabs: [], agents: 0 };
+		if (command.action === "collaborate") {
+			if (!this.groups.has(conversation)) throw new Error("Open a browser tab first.");
+			group.collaborative = command.enabled;
+			return {};
+		}
+		if (
+			!agent &&
+			!poll &&
+			action !== "tabs" &&
+			(!group.collaborative || action === "takeover" || action === "desktop")
+		)
 			this.access.abort(new Error("Browser under human control. Wait for the owner to resume."));
 		if (action === "takeover") return {};
-		const group: Group = this.groups.get(conversation) ?? { tabs: [], agents: 0 };
 		if (command.action === "desktop") {
 			const origin = siteOrigin(group.active?.page.url());
 			if (origin !== command.origin) throw new Error("The site changed. Confirm the new site before signing in.");

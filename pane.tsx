@@ -108,7 +108,7 @@ function Navigation({
 					onChange={(e) => setDraft(e.target.value)}
 					onFocus={(e) => {
 						e.target.select();
-						act({ action: "takeover" });
+						if (!state.collaborative) act({ action: "takeover" });
 					}}
 					onKeyDown={(e) => {
 						if (e.key === "Escape") {
@@ -379,7 +379,7 @@ export function BrowserPane({ run, send }: BrowserProps) {
 	const [searching, setSearching] = useState(false);
 	function find() {
 		setSearching(true);
-		act({ action: "takeover" });
+		if (!state?.collaborative) act({ action: "takeover" });
 		pane.current?.querySelector<HTMLInputElement>('input[aria-label="Find in page"]')?.select();
 	}
 	function closeFind() {
@@ -417,7 +417,7 @@ export function BrowserPane({ run, send }: BrowserProps) {
 			act({ action: "diagnostics", panel: next }, (reply) =>
 				setOutput({ tab: active, tool: next, text: Array.isArray(reply.result) ? reply.result.join("\n") : "" }),
 			);
-		} else if (next) act({ action: "takeover" });
+		} else if (next && !state?.collaborative) act({ action: "takeover" });
 	}
 	const interact: Action = (command, done, failed) => {
 		if (command.action !== "inspect" && command.action !== "annotate") return act(command, done, failed);
@@ -487,7 +487,7 @@ export function BrowserPane({ run, send }: BrowserProps) {
 							aria-pressed={responsive}
 							onClick={() => {
 								setResponsive(!responsive);
-								act({ action: "takeover" });
+								if (!state.collaborative) act({ action: "takeover" });
 							}}
 						>
 							<ComputerIcon size={16} />
@@ -678,6 +678,15 @@ export function BrowserPane({ run, send }: BrowserProps) {
 									? "Pi is controlling this browser"
 									: "Ready"}
 						</span>
+						<select
+							aria-label="Pi control"
+							title="Automatic takeover pauses Pi when you interact. In collaborative mode, pause Pi yourself before entering private data."
+							value={state.collaborative ? "together" : "auto"}
+							onChange={(e) => act({ action: "collaborate", enabled: e.target.value === "together" })}
+						>
+							<option value="auto">Auto takeover</option>
+							<option value="together">Collaborative</option>
+						</select>
 						{human ? (
 							<button
 								type="button"
@@ -688,7 +697,7 @@ export function BrowserPane({ run, send }: BrowserProps) {
 							</button>
 						) : (
 							<button type="button" onClick={() => act({ action: "takeover" })}>
-								Take over
+								{state.collaborative ? "Pause Pi" : "Take over"}
 							</button>
 						)}
 					</div>

@@ -61,6 +61,7 @@ export const parameters = {
 export const Command = union([
 	obj({ action: lit("state"), since: opt(int()), pane: opt(obj(parameters.resize)) }),
 	obj({ action: oneOf("install", "takeover", "resume", "fit", "returnToPane") }),
+	obj({ action: lit("collaborate"), enabled: bool() }),
 	obj({ action: lit("desktop"), origin: url }),
 	obj({ action: lit("context"), ...position }),
 	obj({ action: lit("link"), ...position }),
@@ -99,6 +100,7 @@ export function siteOrigin(url?: string) {
 export type DesktopState = "opening" | "open" | "closed" | "failed";
 export type BrowserState = {
 	desktop?: DesktopState;
+	collaborative?: boolean;
 	scroll?: Point;
 	tabs: { id: string; title: string; url: string }[];
 	active: string;

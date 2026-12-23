@@ -257,6 +257,23 @@ test("project authentication persists, tabs are conversation-scoped and other pr
 	await assert.rejects(run({ action: "navigate", url: "file:///etc/hosts" }), /HTTP/);
 });
 
+test("collaboration is opt-in per conversation, never resumes Pi and honors project pauses", async (t) => {
+	const { run, human, url, evaluate, state } = await fixture(t);
+	await run({ action: "navigate", url });
+	const optIn = { action: "collaborate", enabled: true } as const;
+	await assert.rejects(run(optIn), /reserved/);
+	await human(optIn);
+	await human({ action: "mouse", event: "click", x: 20, y: 20 });
+	assert.equal(await evaluate("document.querySelector('button').textContent"), "Done");
+	assert.equal((await state()).collaborative, true);
+	await human({ action: "takeover" });
+	await human(optIn);
+	await assert.rejects(run({ action: "tabs" }, { conversation: "other" }), /human control/);
+	await human({ action: "resume" });
+	await run({ action: "new" }, { agent: false, conversation: "other" });
+	await assert.rejects(run({ action: "tabs" }), /human control/);
+});
+
 test("takeover blocks all project agents, interrupts pending actions and discards private diagnostics on resume", async (t) => {
 	const { url, run, human, state, evaluate } = await fixture(t);
 	await run({ action: "navigate", url });

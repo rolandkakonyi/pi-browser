@@ -139,9 +139,15 @@ export function useBrowser(run: Run) {
 			.then(async () => {
 				if (pending.current === entry) pending.current = undefined;
 				const command = entry.command;
-				if (moving && !human.current) return;
+				if (moving && !human.current && !state?.collaborative) return;
 				wake.current?.();
-				if (command.action !== "resume" && !human.current) {
+				if (
+					command.action === "takeover" ||
+					(command.action !== "resume" &&
+						command.action !== "collaborate" &&
+						!state?.collaborative &&
+						!human.current)
+				) {
 					await run({ action: "takeover" });
 					human.current = true;
 				}

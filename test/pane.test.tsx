@@ -42,6 +42,9 @@ async function render() {
 			case "returnToPane":
 				state.desktop = undefined;
 				break;
+			case "collaborate":
+				state.collaborative = command.enabled;
+				break;
 			case "takeover":
 				state.control = "human";
 				break;
@@ -114,6 +117,26 @@ it("does not take over on hover; forwards scaled clicks, text, keys and scroll b
 			{ action: "resume" },
 		],
 	);
+});
+
+it("keeps clicks, dragging and tool use collaborative until Pause Pi", async () => {
+	const { commands, surface } = await render();
+	await page.user.selectOptions(page.screen.getByLabelText("Pi control"), "together");
+	await page.screen.findByRole("button", { name: "Pause Pi" });
+	await click("Responsive mode");
+	await click("Developer tools");
+	fireEvent.pointerDown(surface, { clientX: 50, clientY: 40 });
+	fireEvent.pointerMove(surface, { clientX: 100, clientY: 40, buttons: 1 });
+	fireEvent.pointerUp(surface, { clientX: 120, clientY: 40 });
+	await click("Pause Pi");
+	await page.screen.findByRole("button", { name: "Resume" });
+	assert.deepEqual(
+		commands.map((c) => (c.action === "mouse" ? c.event : c.action)),
+		["collaborate", "diagnostics", "down", "move", "up", "takeover"],
+	);
+	await page.user.selectOptions(page.screen.getByLabelText("Pi control"), "auto");
+	await waitFor(() => assert.equal(commands.at(-1)?.action, "collaborate"));
+	assert.ok(page.screen.getByRole("button", { name: "Resume" }));
 });
 
 it("routes modified clicks, history buttons and shortcuts without sending a stray left click", async () => {
